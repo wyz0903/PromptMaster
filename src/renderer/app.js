@@ -2,6 +2,9 @@
 
 (() => {
   const MARKER = '---SUGGESTIONS---';
+  const TERMS_MARKER = '---TERMS---';
+  const DEFAULT_BASE_URL = 'https://api.deepseek.com';
+  const DEFAULT_MODEL = 'deepseek-flash';
   const BAR_SHEET_HEIGHT = 44;
   const WINDOW_INSET = 24;
   const PANEL_CHROME_HEIGHT = 92;
@@ -35,7 +38,17 @@
     seq: 0,
     fullText: '',
     suggestions: [],
+    terms: [],
     activeSuggestionIndex: -1,
+    library: [],
+    libraryFlat: [],
+    libraryOpen: false,
+    libraryDomain: 'dev',
+    libraryGroup: '',
+    slashMatches: [],
+    slashIndex: 0,
+    slashRange: null,
+    advancedOpen: false,
     backup: null,
     statusText: '',
     hotkeyCapturing: false,
@@ -54,14 +67,21 @@
     bind();
 
     let settings = defaultSettings();
+    let library = [];
     try {
-      const [meta, loaded] = await Promise.all([pm.meta(), pm.loadSettings()]);
+      const [meta, loaded, lib] = await Promise.all([
+        pm.meta(),
+        pm.loadSettings(),
+        pm.loadLibrary ? pm.loadLibrary() : Promise.resolve([])
+      ]);
       state.meta = meta;
       settings = loaded || settings;
+      library = Array.isArray(lib) ? lib : [];
     } catch (error) {
       console.error('读取设置失败', error);
     }
 
+    initLibraryData(library);
     state.settings = settings;
     state.systemTheme = (state.meta && state.meta.systemTheme === 'dark') ? 'dark' : 'light';
     applyResolvedTheme((state.meta && state.meta.resolvedTheme) || resolveTheme(settings.theme));
@@ -94,6 +114,7 @@
     el('btn-primary').addEventListener('click', primaryAction);
     el('btn-stop').addEventListener('click', abortOptimize);
     el('btn-view').addEventListener('click', toggleView);
+    el('btn-library').addEventListener('click', toggleLibrary);
     el('btn-new').addEventListener('click', newTask);
     el('btn-settings').addEventListener('click', toggleSettings);
     el('btn-collapse').addEventListener('click', toggleSize);
@@ -102,7 +123,10 @@
     el('draft').addEventListener('input', (event) => {
       setStatus('');
       if (!isAutoCollapseEligible()) clearAutoCollapse();
-      if (!event.isComposing) maybeExpandFromOverflow();
+      if (!event.isComposing) {
+        maybeExpandFromOverflow();
+        updateSlashMenu();
+      }
       syncHeight();
       reportUi();
     });
@@ -113,6 +137,7 @@
     el('draft').addEventListener('compositionend', () => {
       state.composing = false;
       maybeExpandFromOverflow();
+      updateSlashMenu();
       syncHeight();
       reportUi();
     });
@@ -210,6 +235,10 @@
 
     el('btn-test').addEventListener('click', testConnection);
     el('hotkey-btn').addEventListener('click', startHotkeyCapture);
+    el('btn-advanced').addEventListener('click', toggleAdvanced);
+    el('base-url').addEventListener('input', updateAdvancedSummary);
+    el('model').addEventListener('input', updateAdvancedSummary);
+    el('library-search').addEventListener('input', () => renderLibraryItems());
     el('btn-suggest-apply').addEventListener('click', applySuggestionReply);
     el('suggest-input').addEventListener('keydown', (event) => {
       if (event.isComposing) return;
@@ -231,10 +260,22 @@
 
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('click', (event) => {
-      if (el('suggest-popover').classList.contains('is-hidden')) return;
       const target = event.target;
-      if (el('suggest-popover').contains(target) || el('btn-suggest').contains(target)) return;
-      closePopover();
+      if (!el('suggest-popover').classList.contains('is-hidden')) {
+        if (!el('suggest-popover').contains(target) && !el('btn-suggest').contains(target)) {
+          closePopover();
+        }
+      }
+      if (state.libraryOpen) {
+        if (!el('library-popover').contains(target) && !el('btn-library').contains(target)) {
+          closeLibrary();
+        }
+      }
+      if (state.slashRange) {
+        if (!el('slash-menu').contains(target) && target !== el('draft')) {
+          closeSlashMenu();
+        }
+      }
     });
     window.addEventListener('focus', () => {
       if (document.activeElement === document.body) focusCurrent();
@@ -252,7 +293,37 @@
     if (state.hotkeyCapturing || event.isComposing) return;
     const mod = event.ctrlKey || event.metaKey;
 
+    if (state.slashRange && state.slashMatches.length) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        state.slashIndex = (state.slashIndex + 1) % state.slashMatches.length;
+        renderSlashMenu();
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        state.slashIndex = (state.slashIndex - 1 + state.slashMatches.length) % state.slashMatches.length;
+        renderSlashMenu();
+        return;
+      }
+      if ((event.key === 'Enter' || event.key === 'Tab') && !mod && !event.shiftKey) {
+        event.preventDefault();
+        applySlashMatch(state.slashIndex);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeSlashMenu();
+        return;
+      }
+    }
+
     if (event.key === 'Escape') {
+      if (state.libraryOpen) {
+        closeLibrary();
+        event.preventDefault();
+        return;
+      }
       if (!el('suggest-popover').classList.contains('is-hidden')) {
         closePopover();
         event.preventDefault();
@@ -368,6 +439,8 @@
     if (mode === 'bar') {
       el('draft').classList.remove('is-scrollable');
       closePopover();
+      closeLibrary();
+      closeSlashMenu();
     }
 
     syncHeight({ immediate: !!options.opening });
@@ -417,6 +490,8 @@
       && !state.composing
       && !state.panelDragging
       && !state.panelResizing
+      && !state.libraryOpen
+      && !state.slashRange
       && !el('draft').value.trim()
       && !el('result').value.trim();
   }
@@ -532,10 +607,11 @@
       el('btn-view').classList.add('is-hidden');
     }
 
-    const showChip = !busy && !state.settingsOpen && isResult && state.suggestions.length > 0 && !state.statusText;
+    const totalTips = state.suggestions.length + state.terms.length;
+    const showChip = !busy && !state.settingsOpen && isResult && totalTips > 0 && !state.statusText;
     el('btn-suggest').classList.toggle('is-hidden', !showChip);
     if (showChip) {
-      el('suggest-count').textContent = String(state.suggestions.length);
+      el('suggest-count').textContent = String(totalTips);
     } else {
       closePopover();
     }
@@ -553,7 +629,7 @@
 
   function focusCurrent() {
     if (state.settingsOpen) {
-      el('base-url').focus({ preventScroll: true });
+      el('api-key').focus({ preventScroll: true });
       resetSheetScroll();
       return;
     }
@@ -608,6 +684,14 @@
     if (!popover.classList.contains('is-hidden')) {
       sheetHeight = Math.max(sheetHeight, 52 + popover.offsetHeight + 48);
     }
+    if (state.libraryOpen) {
+      const lib = el('library-popover');
+      sheetHeight = Math.max(sheetHeight, 56 + lib.offsetHeight + 16);
+    }
+    if (state.slashRange && !el('slash-menu').classList.contains('is-hidden')) {
+      const slash = el('slash-menu');
+      sheetHeight = Math.max(sheetHeight, 56 + slash.offsetHeight + 48);
+    }
     return Math.round(sheetHeight);
   }
 
@@ -647,7 +731,7 @@
     if (!text) return false;
     if (text.includes('\n')) return true;
     const sheetWidth = Math.max(292, el('sheet').clientWidth || (window.innerWidth - WINDOW_INSET));
-    const available = Math.max(110, sheetWidth - 48 - 130 - 6);
+    const available = Math.max(96, sheetWidth - 48 - 158 - 6);
     const measure = el('measure');
     measure.textContent = text;
     return measure.offsetWidth > available;
@@ -661,11 +745,294 @@
     if (overflow || node.value.includes('\n')) expandToPanel();
   }
 
-  /* ---------- 遗漏提示 ---------- */
+  /* ---------- 词库与 / 速查 ---------- */
+
+  function initLibraryData(domains) {
+    state.library = Array.isArray(domains) ? domains : [];
+    const flat = [];
+    for (const domain of state.library) {
+      for (const group of domain.groups || []) {
+        for (const item of group.items || []) {
+          flat.push({
+            ...item,
+            domainId: domain.id,
+            domainName: domain.name,
+            groupId: group.id,
+            groupName: group.name,
+            searchKey: [
+              item.label,
+              item.hint,
+              ...(item.tags || []),
+              group.name,
+              domain.name
+            ].join(' ').toLowerCase()
+          });
+        }
+      }
+    }
+    state.libraryFlat = flat;
+    if (state.library.length) {
+      state.libraryDomain = state.library[0].id;
+      const firstGroup = state.library[0].groups && state.library[0].groups[0];
+      state.libraryGroup = firstGroup ? firstGroup.id : '';
+    }
+  }
+
+  function toggleLibrary() {
+    if (state.settingsOpen) return;
+    if (state.libraryOpen) closeLibrary();
+    else openLibrary();
+  }
+
+  function openLibrary() {
+    if (!state.library.length) return;
+    clearAutoCollapse();
+    closePopover();
+    closeSlashMenu();
+    if (state.view === 'result' && !state.streaming) applyView('draft', { focus: false });
+    state.libraryOpen = true;
+    el('library-popover').classList.remove('is-hidden');
+    el('btn-library').classList.add('is-active');
+    el('btn-library').setAttribute('aria-expanded', 'true');
+    el('library-search').value = '';
+    renderLibrary();
+    if (state.mode !== 'panel') {
+      expandToPanel({ focus: false });
+    } else {
+      syncHeight();
+    }
+    el('library-search').focus({ preventScroll: true });
+  }
+
+  function closeLibrary() {
+    if (!state.libraryOpen) return;
+    state.libraryOpen = false;
+    el('library-popover').classList.add('is-hidden');
+    el('btn-library').classList.remove('is-active');
+    el('btn-library').setAttribute('aria-expanded', 'false');
+    if (state.mode === 'panel') syncHeight();
+  }
+
+  function renderLibrary() {
+    const domainsNode = el('library-domains');
+    const frag = document.createDocumentFragment();
+    for (const domain of state.library) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lib-tab' + (domain.id === state.libraryDomain ? ' is-active' : '');
+      btn.textContent = domain.name;
+      btn.addEventListener('click', () => {
+        state.libraryDomain = domain.id;
+        const firstGroup = domain.groups && domain.groups[0];
+        state.libraryGroup = firstGroup ? firstGroup.id : '';
+        el('library-search').value = '';
+        renderLibrary();
+      });
+      frag.appendChild(btn);
+    }
+    domainsNode.replaceChildren(frag);
+    renderLibraryGroups();
+    renderLibraryItems();
+  }
+
+  function renderLibraryGroups() {
+    const groupsNode = el('library-groups');
+    const query = el('library-search').value.trim();
+    if (query) {
+      groupsNode.classList.add('is-hidden');
+      return;
+    }
+    groupsNode.classList.remove('is-hidden');
+    const domain = state.library.find((d) => d.id === state.libraryDomain) || state.library[0];
+    const frag = document.createDocumentFragment();
+    for (const group of (domain && domain.groups) || []) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lib-subtab' + (group.id === state.libraryGroup ? ' is-active' : '');
+      btn.textContent = group.name;
+      btn.addEventListener('click', () => {
+        state.libraryGroup = group.id;
+        renderLibraryGroups();
+        renderLibraryItems();
+      });
+      frag.appendChild(btn);
+    }
+    groupsNode.replaceChildren(frag);
+  }
+
+  function renderLibraryItems() {
+    renderLibraryGroups();
+    const listNode = el('library-items');
+    const query = el('library-search').value.trim().toLowerCase();
+    let items = [];
+    if (query) {
+      items = state.libraryFlat.filter((it) => it.searchKey.includes(query));
+    } else {
+      items = state.libraryFlat.filter(
+        (it) => it.domainId === state.libraryDomain && (!state.libraryGroup || it.groupId === state.libraryGroup)
+      );
+    }
+
+    const frag = document.createDocumentFragment();
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'lib-empty';
+      empty.textContent = '没有匹配的词条';
+      frag.appendChild(empty);
+    } else {
+      for (const item of items) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'lib-card' + (item.type === 'block' ? ' is-block' : '');
+        const head = document.createElement('div');
+        head.className = 'lib-card-head';
+        const label = document.createElement('span');
+        label.className = 'lib-card-label';
+        label.textContent = item.label;
+        head.appendChild(label);
+        if (item.type === 'block') {
+          const badge = document.createElement('span');
+          badge.className = 'lib-card-badge';
+          badge.textContent = '指令块';
+          head.appendChild(badge);
+        }
+        const hint = document.createElement('span');
+        hint.className = 'lib-card-hint';
+        hint.textContent = item.hint;
+        card.append(head, hint);
+        card.title = item.insert;
+        card.addEventListener('click', () => insertLibraryItem(item));
+        frag.appendChild(card);
+      }
+    }
+    listNode.replaceChildren(frag);
+    if (state.libraryOpen) syncHeight();
+  }
+
+  function appendToDraft(text) {
+    const draft = el('draft');
+    const current = draft.value.trimEnd();
+    if (!current) {
+      draft.value = text;
+    } else if (text.includes('\n') || current.includes('\n')) {
+      draft.value = `${current}\n${text}`;
+    } else {
+      draft.value = `${current}；${text}`;
+    }
+    renderFooter();
+    syncHeight();
+    reportUi();
+  }
+
+  function insertLibraryItem(item) {
+    if (state.view === 'result' && !state.streaming) applyView('draft', { focus: false });
+    appendToDraft(item.insert);
+    setStatus(`已加入「${item.label}」`);
+  }
+
+  function updateSlashMenu() {
+    if (state.settingsOpen || state.view !== 'draft' || state.streaming || !state.libraryFlat.length) {
+      closeSlashMenu();
+      return;
+    }
+    const draft = el('draft');
+    const pos = draft.selectionStart;
+    if (pos !== draft.selectionEnd) {
+      closeSlashMenu();
+      return;
+    }
+    const before = draft.value.slice(0, pos);
+    const match = before.match(/(?:^|[\s，。；、])\/([^\s/]*)$/);
+    if (!match) {
+      closeSlashMenu();
+      return;
+    }
+    const query = match[1].toLowerCase();
+    const slashStart = pos - match[1].length - 1;
+    const matches = (query
+      ? state.libraryFlat.filter((it) => it.searchKey.includes(query))
+      : state.libraryFlat
+    ).slice(0, 6);
+
+    if (!matches.length) {
+      closeSlashMenu();
+      return;
+    }
+
+    state.slashRange = { start: slashStart, end: pos };
+    state.slashMatches = matches;
+    state.slashIndex = Math.min(state.slashIndex, matches.length - 1);
+    el('slash-menu').classList.remove('is-hidden');
+    renderSlashMenu();
+    if (state.mode !== 'panel') {
+      expandToPanel({ focus: false });
+    } else {
+      syncHeight();
+    }
+  }
+
+  function renderSlashMenu() {
+    const node = el('slash-menu');
+    const frag = document.createDocumentFragment();
+    state.slashMatches.forEach((item, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'slash-item' + (index === state.slashIndex ? ' is-active' : '');
+      const main = document.createElement('span');
+      main.className = 'slash-main';
+      const label = document.createElement('span');
+      label.className = 'slash-label';
+      label.textContent = item.label;
+      const hint = document.createElement('span');
+      hint.className = 'slash-hint';
+      hint.textContent = item.hint;
+      main.append(label, hint);
+      const group = document.createElement('span');
+      group.className = 'slash-group';
+      group.textContent = item.groupName;
+      btn.append(main, group);
+      btn.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+        applySlashMatch(index);
+      });
+      frag.appendChild(btn);
+    });
+    node.replaceChildren(frag);
+  }
+
+  function applySlashMatch(index) {
+    const item = state.slashMatches[index];
+    const range = state.slashRange;
+    if (!item || !range) return;
+    const draft = el('draft');
+    const before = draft.value.slice(0, range.start);
+    const after = draft.value.slice(range.end);
+    draft.value = before + item.insert + after;
+    const nextPos = before.length + item.insert.length;
+    closeSlashMenu();
+    draft.focus({ preventScroll: true });
+    draft.setSelectionRange(nextPos, nextPos);
+    renderFooter();
+    syncHeight();
+    reportUi();
+  }
+
+  function closeSlashMenu() {
+    if (!state.slashRange && el('slash-menu').classList.contains('is-hidden')) return;
+    state.slashRange = null;
+    state.slashMatches = [];
+    state.slashIndex = 0;
+    el('slash-menu').classList.add('is-hidden');
+    if (state.mode === 'panel') syncHeight();
+  }
+
+  /* ---------- 遗漏与专业词推荐 ---------- */
 
   function togglePopover() {
-    if (!state.suggestions.length) return;
+    if (!state.suggestions.length && !state.terms.length) return;
     if (el('suggest-popover').classList.contains('is-hidden')) {
+      closeLibrary();
+      closeSlashMenu();
       el('suggest-popover').classList.remove('is-hidden');
       el('btn-suggest').setAttribute('aria-expanded', 'true');
       syncHeight();
@@ -728,7 +1095,30 @@
     startOptimize();
   }
 
+  function applyRecommendedTerm(term) {
+    if (state.streaming || !term || !term.insert) return;
+    appendToDraft(term.insert);
+    closePopover();
+    startOptimize();
+  }
+
   function renderSuggestions() {
+    const termsWrap = el('suggest-terms-wrap');
+    const termsNode = el('suggest-terms');
+    const termsFrag = document.createDocumentFragment();
+    for (const term of state.terms) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'term-chip';
+      chip.textContent = term.label;
+      chip.title = term.insert;
+      chip.addEventListener('click', () => applyRecommendedTerm(term));
+      termsFrag.appendChild(chip);
+    }
+    termsNode.replaceChildren(termsFrag);
+    termsWrap.classList.toggle('is-hidden', state.terms.length === 0);
+
+    const qWrap = el('suggest-questions-wrap');
     const list = el('suggest-list');
     const fragment = document.createDocumentFragment();
     state.suggestions.forEach((item, index) => {
@@ -748,8 +1138,9 @@
       fragment.appendChild(li);
     });
     list.replaceChildren(fragment);
+    qWrap.classList.toggle('is-hidden', state.suggestions.length === 0);
     resetSuggestionReply();
-    if (!state.suggestions.length) closePopover();
+    if (!state.suggestions.length && !state.terms.length) closePopover();
     renderFooter();
   }
 
@@ -774,6 +1165,8 @@
       expandToPanel({ focus: false });
     }
     closePopover();
+    closeLibrary();
+    closeSlashMenu();
 
     const token = `${Date.now()}.${++state.seq}`;
     beginStreaming(token);
@@ -794,10 +1187,12 @@
     clearAutoCollapse();
     state.backup = {
       result: el('result').value,
-      suggestions: state.suggestions.slice()
+      suggestions: state.suggestions.slice(),
+      terms: state.terms.slice()
     };
     state.fullText = '';
     state.suggestions = [];
+    state.terms = [];
 
     state.streaming = true;
     state.token = token;
@@ -830,8 +1225,25 @@
   function renderResult(final) {
     const raw = state.fullText || '';
     const markIndex = raw.indexOf(MARKER);
-    let body = markIndex === -1 ? stripPartialMarker(raw) : raw.slice(0, markIndex);
-    const tail = markIndex === -1 ? '' : raw.slice(markIndex + MARKER.length);
+    const termsOnlyIndex = markIndex === -1 ? raw.indexOf(TERMS_MARKER) : -1;
+    const cutIndex = markIndex !== -1 ? markIndex : termsOnlyIndex;
+
+    let body = cutIndex === -1 ? stripPartialMarker(raw) : raw.slice(0, cutIndex);
+    let suggestionsTail = '';
+    let termsTail = '';
+
+    if (markIndex !== -1) {
+      const afterSuggest = raw.slice(markIndex + MARKER.length);
+      const tIndex = afterSuggest.indexOf(TERMS_MARKER);
+      if (tIndex === -1) {
+        suggestionsTail = afterSuggest;
+      } else {
+        suggestionsTail = afterSuggest.slice(0, tIndex);
+        termsTail = afterSuggest.slice(tIndex + TERMS_MARKER.length);
+      }
+    } else if (termsOnlyIndex !== -1) {
+      termsTail = raw.slice(termsOnlyIndex + TERMS_MARKER.length);
+    }
 
     body = body.replace(/^\s+/, '');
     if (final) body = body.replace(/\s+$/, '');
@@ -840,16 +1252,39 @@
     area.value = body;
     syncHeight();
     area.scrollTop = area.scrollHeight;
-    state.suggestions = parseSuggestions(tail);
+    state.suggestions = parseSuggestions(suggestionsTail);
+    state.terms = parseTerms(termsTail);
 
     if (final) renderSuggestions();
   }
 
   function stripPartialMarker(text) {
-    for (let count = Math.min(MARKER.length - 1, text.length); count >= 2; count -= 1) {
-      if (text.endsWith(MARKER.slice(0, count))) return text.slice(0, -count);
+    for (const marker of [MARKER, TERMS_MARKER]) {
+      for (let count = Math.min(marker.length - 1, text.length); count >= 2; count -= 1) {
+        if (text.endsWith(marker.slice(0, count))) return text.slice(0, -count);
+      }
     }
     return text;
+  }
+
+  function parseTerms(tail) {
+    const items = [];
+    for (const line of String(tail || '').split('\n')) {
+      let text = line.trim();
+      if (!text) continue;
+      text = text.replace(/^[-*•·]\s*/, '').replace(/^\d+[.、)]\s*/, '').trim();
+      if (!text) continue;
+      const sep = text.match(/[:：]/);
+      if (sep) {
+        const label = text.slice(0, sep.index).trim();
+        const insert = text.slice(sep.index + 1).trim();
+        if (label && insert) items.push({ label, insert });
+      } else {
+        items.push({ label: text.slice(0, 12), insert: text });
+      }
+      if (items.length >= 4) break;
+    }
+    return items;
   }
 
   function parseSuggestions(tail) {
@@ -954,10 +1389,12 @@
     if (!state.backup) {
       el('result').value = '';
       state.suggestions = [];
+      state.terms = [];
       return;
     }
     el('result').value = state.backup.result;
     state.suggestions = state.backup.suggestions;
+    state.terms = state.backup.terms || [];
     state.backup = null;
   }
 
@@ -991,9 +1428,12 @@
     state.token = null;
     state.fullText = '';
     state.suggestions = [];
+    state.terms = [];
     state.backup = null;
 
     closePopover();
+    closeLibrary();
+    closeSlashMenu();
     el('draft').value = '';
     el('result').value = '';
     el('result').readOnly = false;
@@ -1011,7 +1451,7 @@
 
   function onSummon(payload) {
     if (state.settingsOpen) {
-      setTimeout(() => el('base-url').focus({ preventScroll: true }), 20);
+      setTimeout(() => el('api-key').focus({ preventScroll: true }), 20);
       return;
     }
 
@@ -1037,6 +1477,8 @@
   function collapse() {
     clearAutoCollapse();
     closePopover();
+    closeLibrary();
+    closeSlashMenu();
     pm.collapse();
   }
 
@@ -1070,9 +1512,12 @@
     clearAutoCollapse();
     state.settingsOpen = true;
     applySettingsToForm(state.settings);
+    setAdvancedOpen(false);
     el('save-error').textContent = '';
     setTestStatus('', '');
     closePopover();
+    closeLibrary();
+    closeSlashMenu();
     syncChrome();
     if (state.mode !== 'panel') {
       expandToPanel({ focus: false });
@@ -1080,7 +1525,34 @@
       syncHeight();
     }
     reportUi();
-    setTimeout(() => el('base-url').focus({ preventScroll: true }), 40);
+    setTimeout(() => el('api-key').focus({ preventScroll: true }), 40);
+  }
+
+  function setAdvancedOpen(open) {
+    state.advancedOpen = !!open;
+    el('btn-advanced').setAttribute('aria-expanded', state.advancedOpen ? 'true' : 'false');
+    el('advanced-fields').classList.toggle('is-hidden', !state.advancedOpen);
+    if (state.settingsOpen) syncHeight();
+  }
+
+  function toggleAdvanced() {
+    setAdvancedOpen(!state.advancedOpen);
+  }
+
+  function updateAdvancedSummary() {
+    const url = (el('base-url').value || DEFAULT_BASE_URL).trim();
+    const model = (el('model').value || DEFAULT_MODEL).trim();
+    let host = '自定义接口';
+    if (/deepseek\.com/i.test(url)) {
+      host = 'DeepSeek';
+    } else {
+      try {
+        host = new URL(url).hostname;
+      } catch (error) {
+        host = url || 'DeepSeek';
+      }
+    }
+    el('advanced-summary').textContent = `${host} · ${model}`;
   }
 
   function closeSettings() {
@@ -1112,14 +1584,15 @@
 
   function applySettingsToForm(settings) {
     const source = settings || defaultSettings();
-    el('base-url').value = source.baseUrl || '';
+    el('base-url').value = source.baseUrl || DEFAULT_BASE_URL;
     el('api-key').value = source.apiKey || '';
-    el('model').value = source.model || '';
+    el('model').value = source.model || DEFAULT_MODEL;
     el('toggle-ball').checked = source.ballVisible !== false;
     el('toggle-clipboard').checked = !!source.autoLoadClipboard;
     el('toggle-login').checked = !!source.openAtLogin;
     state.themePref = ['system', 'light', 'dark'].includes(source.theme) ? source.theme : 'system';
     renderThemeGroup();
+    updateAdvancedSummary();
     state.pendingHotkey = null;
     state.hotkeyCheck = null;
     renderHotkeyButton();
@@ -1160,9 +1633,9 @@
     if (state.hotkeyCapturing) stopHotkeyCapture();
 
     const payload = {
-      baseUrl: el('base-url').value.trim(),
+      baseUrl: el('base-url').value.trim() || DEFAULT_BASE_URL,
       apiKey: el('api-key').value.trim(),
-      model: el('model').value.trim(),
+      model: el('model').value.trim() || DEFAULT_MODEL,
       hotkey: state.pendingHotkey || (state.settings && state.settings.hotkey) || 'Alt+P',
       theme: state.themePref || 'system',
       openAtLogin: el('toggle-login').checked,
@@ -1171,8 +1644,8 @@
     };
 
     el('save-error').textContent = '';
-    if (!payload.baseUrl || !payload.apiKey || !payload.model) {
-      el('save-error').textContent = '三项都要填写';
+    if (!payload.apiKey) {
+      el('save-error').textContent = '请填写 API Key';
       renderFooter();
       return;
     }
@@ -1211,12 +1684,12 @@
     if (state.testing) return;
 
     const payload = {
-      baseUrl: el('base-url').value.trim(),
+      baseUrl: el('base-url').value.trim() || DEFAULT_BASE_URL,
       apiKey: el('api-key').value.trim(),
-      model: el('model').value.trim()
+      model: el('model').value.trim() || DEFAULT_MODEL
     };
-    if (!payload.baseUrl || !payload.apiKey || !payload.model) {
-      setTestStatus('先填完整', 'error');
+    if (!payload.apiKey) {
+      setTestStatus('请先填 API Key', 'error');
       return;
     }
 
@@ -1388,9 +1861,9 @@
 
   function defaultSettings() {
     return {
-      baseUrl: '',
+      baseUrl: DEFAULT_BASE_URL,
       apiKey: '',
-      model: '',
+      model: DEFAULT_MODEL,
       hotkey: 'Alt+P',
       theme: 'system',
       openAtLogin: false,
@@ -1428,6 +1901,7 @@
 
     const bridge = {
       meta: async () => ({ hotkeyOk: true, resolvedTheme: 'light', systemTheme: 'light' }),
+      loadLibrary: async () => [],
       loadSettings: async () => ({ ...saved }),
       saveSettings: async (payload) => {
         saved = { ...saved, ...(payload || {}) };

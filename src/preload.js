@@ -12,6 +12,7 @@ function subscribe(channel) {
 
 contextBridge.exposeInMainWorld('pm', {
   meta: () => ipcRenderer.invoke('app:meta'),
+  loadLibrary: () => ipcRenderer.invoke('library:load'),
   loadSettings: () => ipcRenderer.invoke('settings:load'),
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
   testConnection: (settings) => ipcRenderer.invoke('settings:test', settings),

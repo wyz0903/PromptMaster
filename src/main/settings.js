@@ -5,9 +5,9 @@ const path = require('node:path');
 const { app, safeStorage } = require('electron');
 
 const DEFAULTS = Object.freeze({
-  baseUrl: '',
+  baseUrl: 'https://api.deepseek.com',
   apiKey: '',
-  model: '',
+  model: 'deepseek-flash',
   hotkey: 'Alt+P',
   theme: 'system',
   openAtLogin: false,
@@ -61,9 +61,9 @@ async function load() {
   }
 
   cache = {
-    baseUrl: typeof stored.baseUrl === 'string' ? stored.baseUrl : DEFAULTS.baseUrl,
+    baseUrl: typeof stored.baseUrl === 'string' && stored.baseUrl.trim() ? stored.baseUrl : DEFAULTS.baseUrl,
     apiKey: await decodeKey(stored.apiKey),
-    model: typeof stored.model === 'string' ? stored.model : DEFAULTS.model,
+    model: typeof stored.model === 'string' && stored.model.trim() ? stored.model : DEFAULTS.model,
     hotkey: typeof stored.hotkey === 'string' && stored.hotkey ? stored.hotkey : DEFAULTS.hotkey,
     theme: ['system', 'light', 'dark'].includes(stored.theme) ? stored.theme : DEFAULTS.theme,
     openAtLogin: typeof stored.openAtLogin === 'boolean' ? stored.openAtLogin : DEFAULTS.openAtLogin,

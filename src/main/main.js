@@ -17,6 +17,7 @@ const {
 
 const settingsStore = require('./settings');
 const { optimizeDraft, testConnection, settingsReady } = require('./api');
+const { getLibrary } = require('../library');
 
 const PROJECT_ROOT = path.join(__dirname, '..', '..');
 const ICON_ICO = path.join(PROJECT_ROOT, 'assets', 'icon.ico');
@@ -976,6 +977,8 @@ function registerIpc() {
 
   ipcMain.handle('hotkey:check', (event, accelerator) => checkHotkeyAvailability(accelerator));
 
+  ipcMain.handle('library:load', () => getLibrary());
+
   ipcMain.handle('settings:load', () => settingsStore.load());
 
   ipcMain.handle('settings:save', async (event, payload) => {
@@ -1291,6 +1294,35 @@ function setupSmokeTest() {
 
       console.log('[smoke] ball reopens bar after auto-collapse:', await clickBall());
 
+      await panelWin.webContents.executeJavaScript("document.getElementById('btn-library').click()");
+      await wait(260);
+      fs.writeFileSync(path.join(path.dirname(target), 'library.png'), (await panelWin.webContents.capturePage()).toPNG());
+      await panelWin.webContents.executeJavaScript("document.querySelector('#library-items .lib-card').click()");
+      await wait(160);
+      console.log(
+        '[smoke] library card inserted:',
+        await panelWin.webContents.executeJavaScript("document.getElementById('draft').value.length > 0")
+      );
+      await panelWin.webContents.executeJavaScript("document.getElementById('btn-library').click()");
+      await wait(160);
+
+      await panelWin.webContents.executeJavaScript(`(() => {
+        const draft = document.getElementById('draft');
+        draft.value = '/审稿';
+        draft.setSelectionRange(3, 3);
+        draft.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await wait(200);
+      const slashCount = await panelWin.webContents.executeJavaScript("document.querySelectorAll('#slash-menu .slash-item').length");
+      await panelWin.webContents.executeJavaScript("document.querySelector('#slash-menu .slash-item').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))");
+      await wait(160);
+      console.log(
+        '[smoke] slash matched:',
+        slashCount,
+        'inserted:',
+        await panelWin.webContents.executeJavaScript("document.getElementById('draft').value.includes('审稿人')")
+      );
+
       if (process.env.PM_SMOKE_ACTION === 'optimize') {
         await panelWin.webContents.executeJavaScript(`(() => {
           const draft = document.getElementById('draft');
@@ -1411,7 +1443,13 @@ function setupSmokeTest() {
         const settingsShot = path.join(path.dirname(target), 'settings.png');
         const settingsImage = await panelWin.webContents.capturePage();
         fs.writeFileSync(settingsShot, settingsImage.toPNG());
-        console.log('[smoke] settings bounds:', JSON.stringify(panelWin.getBounds()), 'saved:', settingsShot);
+        console.log('[smoke] settings bounds (collapsed advanced):', JSON.stringify(panelWin.getBounds()), 'saved:', settingsShot);
+
+        await panelWin.webContents.executeJavaScript("document.getElementById('btn-advanced').click()");
+        await wait(200);
+        console.log('[smoke] settings bounds (expanded advanced):', JSON.stringify(panelWin.getBounds()));
+        await panelWin.webContents.executeJavaScript("document.getElementById('btn-advanced').click()");
+        await wait(180);
 
         await panelWin.webContents.executeJavaScript("document.querySelector('#theme-group [data-theme=\"dark\"]').click()");
         await wait(180);

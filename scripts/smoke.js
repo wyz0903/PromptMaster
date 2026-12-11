@@ -7,7 +7,7 @@ const { spawn } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
 const PORT = 4199;
-const FULL = '请帮我定位并修复下面这个报错，使程序能够正常运行。\n\n---SUGGESTIONS---\n- 报错信息或复现步骤能否一并提供？\n- 期望的运行结果是什么？\n';
+const FULL = '请帮我定位并修复下面这个报错，使程序能够正常运行。\n\n---SUGGESTIONS---\n- 报错信息或复现步骤能否一并提供？\n- 期望的运行结果是什么？\n---TERMS---\n- 最小改动原则：遵循最小改动原则，只修改定位到的必要代码\n- 先定根因再改：先定位并说明报错的根本原因，再给出修复代码\n';
 
 const WORK = path.join(ROOT, '.smoke');
 const USER_DATA = path.join(WORK, 'userData');

@@ -24,6 +24,12 @@
     <textarea id="result" class="editor result" spellcheck="false" readonly aria-label="整理结果"></textarea>
 
     <div class="actions">
+      <button id="btn-library" class="icon-btn" type="button" title="词库（草稿内输入 / 可速查）" aria-label="词库" aria-expanded="false" aria-controls="library-popover">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 3.4h4.2c1 0 1.8.6 2.1 1.4.3-.8 1.1-1.4 2.1-1.4H13v8.8h-1.8c-1 0-1.9.5-1.9 1.3 0-.8-.9-1.3-1.9-1.3H3V3.4z"/>
+          <path d="M9.3 4.8v8.7"/>
+        </svg>
+      </button>
       <button id="btn-new" class="icon-btn" type="button" title="新任务（Ctrl+N）" aria-label="新任务">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
           <path d="M8 3.2v9.6M3.2 8h9.6"/>
@@ -47,16 +53,8 @@
     <section id="view-settings" class="settings is-hidden">
       <div class="settings-form">
         <label class="field-row">
-          <span class="field-label">API 地址</span>
-          <input id="base-url" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="https://api.deepseek.com/v1">
-        </label>
-        <label class="field-row">
           <span class="field-label">API Key</span>
           <input id="api-key" class="input" type="password" spellcheck="false" autocomplete="off" placeholder="sk-…">
-        </label>
-        <label class="field-row">
-          <span class="field-label">模型</span>
-          <input id="model" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="deepseek-chat">
         </label>
         <div class="field-row">
           <span class="field-label">快捷键</span>
@@ -88,6 +86,23 @@
             <span class="switch" aria-hidden="true"></span>
           </label>
         </div>
+        <div class="advanced-section">
+          <button id="btn-advanced" class="advanced-toggle" type="button" aria-expanded="false" aria-controls="advanced-fields">
+            <span class="advanced-arrow" aria-hidden="true">▸</span>
+            <span>高级选项</span>
+            <span id="advanced-summary" class="advanced-summary">DeepSeek · deepseek-flash</span>
+          </button>
+          <div id="advanced-fields" class="advanced-fields is-hidden">
+            <label class="field-row">
+              <span class="field-label">API 地址</span>
+              <input id="base-url" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="https://api.deepseek.com">
+            </label>
+            <label class="field-row">
+              <span class="field-label">模型</span>
+              <input id="model" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="deepseek-flash">
+            </label>
+          </div>
+        </div>
       </div>
       <div class="settings-foot">
         <button id="btn-test" class="text-btn" type="button">测试连接</button>
@@ -96,14 +111,31 @@
       </div>
     </section>
 
+    <div id="library-popover" class="popover library-popover is-hidden" role="dialog" aria-label="专业词库">
+      <div class="library-top">
+        <div id="library-domains" class="library-domains" role="tablist"></div>
+        <input id="library-search" class="input library-search" type="text" spellcheck="false" autocomplete="off" placeholder="搜词条…">
+      </div>
+      <div id="library-groups" class="library-groups"></div>
+      <div id="library-items" class="library-items"></div>
+    </div>
+
+    <div id="slash-menu" class="popover slash-menu is-hidden" role="listbox" aria-label="词条速查"></div>
+
     <div id="suggest-popover" class="popover is-hidden">
-      <div class="popover-head">可能遗漏（点击可直接补充并重新整理）</div>
-      <ul id="suggest-list" class="suggest-list"></ul>
-      <div id="suggest-reply" class="suggest-reply is-hidden">
-        <div id="suggest-reply-q" class="suggest-reply-q"></div>
-        <div class="suggest-reply-row">
-          <input id="suggest-input" class="input suggest-input" type="text" spellcheck="false" autocomplete="off" placeholder="写下补充说明，回车重新整理">
-          <button id="btn-suggest-apply" class="btn-ink btn-mini" type="button">补充</button>
+      <div id="suggest-terms-wrap" class="suggest-terms-wrap is-hidden">
+        <div class="popover-head">可选专业词 / 加压维度（点击直接追加并重整）</div>
+        <div id="suggest-terms" class="suggest-terms"></div>
+      </div>
+      <div id="suggest-questions-wrap" class="suggest-questions-wrap is-hidden">
+        <div class="popover-head">可能遗漏（点击可补充说明并重新整理）</div>
+        <ul id="suggest-list" class="suggest-list"></ul>
+        <div id="suggest-reply" class="suggest-reply is-hidden">
+          <div id="suggest-reply-q" class="suggest-reply-q"></div>
+          <div class="suggest-reply-row">
+            <input id="suggest-input" class="input suggest-input" type="text" spellcheck="false" autocomplete="off" placeholder="写下补充说明，回车重新整理">
+            <button id="btn-suggest-apply" class="btn-ink btn-mini" type="button">补充</button>
+          </div>
         </div>
       </div>
     </div>
@@ -111,8 +143,8 @@
     <footer class="foot">
       <div class="foot-left">
         <span id="status" class="status" role="status"></span>
-        <button id="btn-suggest" class="suggest-chip is-hidden" type="button" aria-expanded="false" aria-controls="suggest-popover" title="可能遗漏的提示，不会自动加入结果">
-          <span class="chip-dot" aria-hidden="true"></span>遗漏 <span id="suggest-count">0</span>
+        <button id="btn-suggest" class="suggest-chip is-hidden" type="button" aria-expanded="false" aria-controls="suggest-popover" title="可能遗漏或可补充的专业词，点击可一键回填">
+          <span class="chip-dot" aria-hidden="true"></span>建议 <span id="suggest-count">0</span>
         </button>
       </div>
       <div class="foot-actions">
