@@ -8,6 +8,7 @@ const {
   Menu,
   Tray,
   nativeImage,
+  nativeTheme,
   globalShortcut,
   ipcMain,
   clipboard,
@@ -36,6 +37,8 @@ let tray = null;
 let quitting = false;
 let active = null;
 let hotkeyOk = true;
+let currentHotkey = 'Alt+P';
+let themePref = 'system';
 let ballVisible = true;
 let panelReady = false;
 let ballReady = false;
@@ -83,6 +86,7 @@ async function bootstrap() {
 
   const settings = await settingsStore.load();
   ballVisible = settings.ballVisible !== false;
+  themePref = settings.theme || 'system';
   windowWidth = clampWidth(settings.panelWidth);
 
   createPanelWindow();
@@ -93,6 +97,8 @@ async function bootstrap() {
   if (!hotkeyOk) {
     console.warn('[PromptMaster] 全局快捷键注册失败：', settings.hotkey);
   }
+  applyOpenAtLogin(!!settings.openAtLogin);
+  nativeTheme.on('updated', broadcastTheme);
 
   updateTrayMenu();
   setupSmokeTest();
@@ -848,13 +854,97 @@ function applyBallVisibility() {
   }
 }
 
+/* ---------- 主题与开机自启 ---------- */
+
+function getSystemTheme() {
+  return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+}
+
+function getResolvedTheme() {
+  if (themePref === 'dark' || themePref === 'light') return themePref;
+  return getSystemTheme();
+}
+
+function broadcastTheme() {
+  const payload = { theme: getResolvedTheme(), systemTheme: getSystemTheme() };
+  if (panelWin && !panelWin.isDestroyed()) {
+    panelWin.webContents.send('app:theme', payload);
+  }
+  if (ballWin && !ballWin.isDestroyed()) {
+    ballWin.webContents.send('app:theme', payload);
+  }
+}
+
+function applyOpenAtLogin(enabled) {
+  if (process.env.PM_SMOKE) return;
+  try {
+    app.setLoginItemSettings({ openAtLogin: !!enabled });
+  } catch (error) {
+    console.error('[PromptMaster] 设置开机自启失败：', error);
+  }
+}
+
 /* ---------- 快捷键 ---------- */
+
+const COMMON_CTRL_KEYS = new Set([
+  'C', 'V', 'X', 'A', 'Z', 'Y', 'S', 'W', 'F', 'P', 'N', 'T', 'R', 'O',
+  'Tab', 'Backspace', 'Delete', 'Enter', 'Space'
+]);
+const COMMON_ALT_KEYS = new Set(['F4', 'Tab', 'Space']);
+
+function validateHotkeyCombo(accelerator) {
+  const raw = String(accelerator || '').trim();
+  if (!raw) return { ok: false, error: '快捷键不能为空' };
+
+  const parts = raw.split('+').filter(Boolean);
+  if (parts.length < 2) return { ok: false, error: '至少需要一个修饰键加一个主键' };
+
+  const key = parts[parts.length - 1];
+  const mods = parts.slice(0, -1);
+
+  if (mods.includes('Meta')) {
+    return { ok: false, error: 'Win 键组合通常被系统保留，建议改用 Alt+字母' };
+  }
+  if (mods.length === 1 && mods[0] === 'Shift') {
+    return { ok: false, error: '不能仅用 Shift 搭配按键，会影响正常打字' };
+  }
+  if (mods.length === 1 && mods[0] === 'Control' && COMMON_CTRL_KEYS.has(key)) {
+    return { ok: false, error: '会拦截系统常用快捷键，建议改用 Alt+字母' };
+  }
+  if (mods.length === 1 && mods[0] === 'Alt' && COMMON_ALT_KEYS.has(key)) {
+    return { ok: false, error: '与 Windows 系统快捷键冲突，请换一个组合' };
+  }
+  return { ok: true, keyCount: parts.length };
+}
+
+function checkHotkeyAvailability(accelerator) {
+  const valid = validateHotkeyCombo(accelerator);
+  if (!valid.ok) return valid;
+
+  if (accelerator === currentHotkey && hotkeyOk) {
+    return { ok: true, status: '当前正在使用' };
+  }
+
+  try {
+    const ok = globalShortcut.register(accelerator, () => {});
+    if (!ok) return { ok: false, error: '已被其他程序占用，请换一个组合' };
+    globalShortcut.unregister(accelerator);
+    return { ok: true, status: valid.keyCount === 2 ? '可用（两键快捷）' : '可用' };
+  } catch (error) {
+    return { ok: false, error: '快捷键格式不受支持' };
+  }
+}
 
 function registerHotkey(accelerator) {
   globalShortcut.unregisterAll();
-  if (!accelerator) return false;
+  if (!accelerator) {
+    currentHotkey = '';
+    return false;
+  }
   try {
-    return globalShortcut.register(accelerator, () => togglePanel());
+    const ok = globalShortcut.register(accelerator, () => togglePanel());
+    if (ok) currentHotkey = accelerator;
+    return ok;
   } catch (error) {
     console.error('[PromptMaster] 注册快捷键出错：', error);
     return false;
@@ -864,7 +954,13 @@ function registerHotkey(accelerator) {
 /* ---------- IPC ---------- */
 
 function registerIpc() {
-  ipcMain.handle('app:meta', () => ({ hotkeyOk }));
+  ipcMain.handle('app:meta', () => ({
+    hotkeyOk,
+    resolvedTheme: getResolvedTheme(),
+    systemTheme: getSystemTheme()
+  }));
+
+  ipcMain.handle('hotkey:check', (event, accelerator) => checkHotkeyAvailability(accelerator));
 
   ipcMain.handle('settings:load', () => settingsStore.load());
 
@@ -873,15 +969,20 @@ function registerIpc() {
     const next = sanitizeSettings(payload, previous);
 
     if (next.hotkey !== previous.hotkey || !hotkeyOk) {
+      const valid = validateHotkeyCombo(next.hotkey);
+      if (!valid.ok) return { ok: false, error: valid.error };
       if (!registerHotkey(next.hotkey)) {
         hotkeyOk = registerHotkey(previous.hotkey);
-        return { ok: false, error: '快捷键被占用，换一个组合再试' };
+        return { ok: false, error: '快捷键已被其他程序占用，换一个组合再试' };
       }
       hotkeyOk = true;
     }
 
     const saved = await settingsStore.save(next);
     ballVisible = saved.ballVisible !== false;
+    themePref = saved.theme || 'system';
+    applyOpenAtLogin(!!saved.openAtLogin);
+    broadcastTheme();
     applyBallVisibility();
     return { ok: true, settings: saved };
   });
@@ -1051,6 +1152,8 @@ function sanitizeSettings(payload, previous) {
     apiKey: text(source.apiKey, previous.apiKey),
     model: text(source.model, previous.model),
     hotkey: text(source.hotkey, previous.hotkey),
+    theme: ['system', 'light', 'dark'].includes(source.theme) ? source.theme : previous.theme,
+    openAtLogin: flag(source.openAtLogin, previous.openAtLogin),
     autoLoadClipboard: flag(source.autoLoadClipboard, previous.autoLoadClipboard),
     ballVisible: flag(source.ballVisible, previous.ballVisible)
   };
@@ -1092,7 +1195,10 @@ function setupSmokeTest() {
 
     try {
       await wait(600);
-      console.log('[smoke] hotkey registered:', globalShortcut.isRegistered('Control+Alt+F9'));
+      console.log('[smoke] hotkey registered (Alt+F9):', globalShortcut.isRegistered('Alt+F9'));
+      console.log('[smoke] hotkey check Ctrl+C:', JSON.stringify(checkHotkeyAvailability('Control+C')));
+      console.log('[smoke] hotkey check Shift+A:', JSON.stringify(checkHotkeyAvailability('Shift+A')));
+      console.log('[smoke] hotkey check Alt+Q:', JSON.stringify(checkHotkeyAvailability('Alt+Q')));
       await clipboard.writeText('PM-CLIPBOARD-SELF-TEST-中文');
       console.log('[smoke] clipboard self-test:', JSON.stringify(await clipboard.readText()));
       state('initial');
@@ -1231,6 +1337,20 @@ function setupSmokeTest() {
       console.log('[smoke] screenshot saved:', path.resolve(target));
 
       if (process.env.PM_SMOKE_ACTION === 'optimize') {
+        await panelWin.webContents.executeJavaScript("document.getElementById('btn-suggest').click()");
+        await wait(240);
+        await panelWin.webContents.executeJavaScript("document.querySelector('.suggest-item').click()");
+        await wait(240);
+        fs.writeFileSync(path.join(path.dirname(target), 'suggest-reply.png'), (await panelWin.webContents.capturePage()).toPNG());
+        await panelWin.webContents.executeJavaScript(`(() => {
+          const input = document.getElementById('suggest-input');
+          input.value = 'TypeError: Cannot read properties of undefined';
+          document.getElementById('btn-suggest-apply').click();
+        })()`);
+        await wait(1200);
+        const draftAfterFill = await panelWin.webContents.executeJavaScript("document.getElementById('draft').value");
+        console.log('[smoke] suggestion filled into draft:', draftAfterFill.includes('补充（'));
+
         const resultText = await panelWin.webContents.executeJavaScript(
           "document.getElementById('result').value"
         );
@@ -1278,6 +1398,12 @@ function setupSmokeTest() {
         const settingsImage = await panelWin.webContents.capturePage();
         fs.writeFileSync(settingsShot, settingsImage.toPNG());
         console.log('[smoke] settings bounds:', JSON.stringify(panelWin.getBounds()), 'saved:', settingsShot);
+
+        await panelWin.webContents.executeJavaScript("document.querySelector('#theme-group [data-theme=\"dark\"]').click()");
+        await wait(180);
+        fs.writeFileSync(path.join(path.dirname(target), 'settings-dark.png'), (await panelWin.webContents.capturePage()).toPNG());
+        await panelWin.webContents.executeJavaScript("document.querySelector('#theme-group [data-theme=\"light\"]').click()");
+        await wait(120);
 
         await panelWin.webContents.executeJavaScript("document.getElementById('btn-primary').click()");
         await wait(500);

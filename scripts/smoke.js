@@ -22,7 +22,9 @@ fs.writeFileSync(
     baseUrl: `http://127.0.0.1:${PORT}/v1`,
     apiKey: 'plain:smoke-key',
     model: 'smoke-model',
-    hotkey: 'Control+Alt+F9',
+    hotkey: 'Alt+F9',
+    theme: 'light',
+    openAtLogin: false,
     autoLoadClipboard: false,
     ballVisible: true
   }, null, 2),

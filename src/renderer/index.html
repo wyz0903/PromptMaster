@@ -60,8 +60,16 @@
         </label>
         <div class="field-row">
           <span class="field-label">快捷键</span>
-          <button id="hotkey-btn" class="hotkey-button" type="button" title="点击录制快捷键">Ctrl+Alt+P</button>
+          <button id="hotkey-btn" class="hotkey-button" type="button" title="点击录制两键或三键快捷键">Alt+P</button>
           <span id="hotkey-status" class="field-note is-hidden"></span>
+        </div>
+        <div class="field-row">
+          <span class="field-label">外观</span>
+          <div id="theme-group" class="segmented" role="radiogroup" aria-label="外观主题">
+            <button class="seg-btn" type="button" data-theme="system" aria-pressed="true">跟随系统</button>
+            <button class="seg-btn" type="button" data-theme="light" aria-pressed="false">浅色</button>
+            <button class="seg-btn" type="button" data-theme="dark" aria-pressed="false">深色</button>
+          </div>
         </div>
         <div class="toggle-group">
           <label class="toggle" title="显示悬浮球">
@@ -74,6 +82,11 @@
             <input id="toggle-clipboard" class="switch-input" type="checkbox">
             <span class="switch" aria-hidden="true"></span>
           </label>
+          <label class="toggle" title="随 Windows 开机自动启动">
+            <span>开机自启</span>
+            <input id="toggle-login" class="switch-input" type="checkbox">
+            <span class="switch" aria-hidden="true"></span>
+          </label>
         </div>
       </div>
       <div class="settings-foot">
@@ -84,7 +97,15 @@
     </section>
 
     <div id="suggest-popover" class="popover is-hidden">
+      <div class="popover-head">可能遗漏（点击可直接补充并重新整理）</div>
       <ul id="suggest-list" class="suggest-list"></ul>
+      <div id="suggest-reply" class="suggest-reply is-hidden">
+        <div id="suggest-reply-q" class="suggest-reply-q"></div>
+        <div class="suggest-reply-row">
+          <input id="suggest-input" class="input suggest-input" type="text" spellcheck="false" autocomplete="off" placeholder="写下补充说明，回车重新整理">
+          <button id="btn-suggest-apply" class="btn-ink btn-mini" type="button">补充</button>
+        </div>
+      </div>
     </div>
 
     <footer class="foot">

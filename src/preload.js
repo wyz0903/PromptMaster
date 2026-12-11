@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('pm', {
   loadSettings: () => ipcRenderer.invoke('settings:load'),
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
   testConnection: (settings) => ipcRenderer.invoke('settings:test', settings),
+  checkHotkey: (accelerator) => ipcRenderer.invoke('hotkey:check', accelerator),
   optimize: (draft, token) => ipcRenderer.invoke('opt:start', { draft, token }),
   abort: () => ipcRenderer.invoke('opt:abort'),
   copyAndCollapse: (text) => ipcRenderer.invoke('clipboard:writeAndCollapse', text),
@@ -41,5 +42,6 @@ contextBridge.exposeInMainWorld('pm', {
   onDone: subscribe('opt:done'),
   onError: subscribe('opt:error'),
   onAborted: subscribe('opt:aborted'),
-  onBallVisibility: subscribe('app:ball-visibility')
+  onBallVisibility: subscribe('app:ball-visibility'),
+  onTheme: subscribe('app:theme')
 });

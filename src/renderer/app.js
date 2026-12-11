@@ -35,10 +35,14 @@
     seq: 0,
     fullText: '',
     suggestions: [],
+    activeSuggestionIndex: -1,
     backup: null,
     statusText: '',
     hotkeyCapturing: false,
     pendingHotkey: null,
+    hotkeyCheck: null,
+    themePref: 'system',
+    systemTheme: 'light',
     saving: false,
     testing: false,
     lastCopiedText: ''
@@ -59,6 +63,8 @@
     }
 
     state.settings = settings;
+    state.systemTheme = (state.meta && state.meta.systemTheme === 'dark') ? 'dark' : 'light';
+    applyResolvedTheme((state.meta && state.meta.resolvedTheme) || resolveTheme(settings.theme));
     applySettingsToForm(settings);
     renderHotkeyStatus();
 
@@ -72,6 +78,7 @@
     pm.onError(onStreamError);
     pm.onAborted(onAborted);
     pm.onBallVisibility(onBallVisibility);
+    pm.onTheme(onTheme);
 
     applyMode('bar', { focus: false });
     applyView('draft', { focus: false });
@@ -203,6 +210,24 @@
 
     el('btn-test').addEventListener('click', testConnection);
     el('hotkey-btn').addEventListener('click', startHotkeyCapture);
+    el('btn-suggest-apply').addEventListener('click', applySuggestionReply);
+    el('suggest-input').addEventListener('keydown', (event) => {
+      if (event.isComposing) return;
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        applySuggestionReply();
+      }
+    });
+
+    for (const btn of el('theme-group').querySelectorAll('.seg-btn')) {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.theme || 'system';
+        state.themePref = next;
+        renderThemeGroup();
+        applyResolvedTheme(resolveTheme(next));
+      });
+    }
 
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('click', (event) => {
@@ -653,18 +678,77 @@
     const wasOpen = !el('suggest-popover').classList.contains('is-hidden');
     el('suggest-popover').classList.add('is-hidden');
     el('btn-suggest').setAttribute('aria-expanded', 'false');
+    resetSuggestionReply();
     if (wasOpen && state.mode === 'panel') syncHeight();
+  }
+
+  function resetSuggestionReply() {
+    state.activeSuggestionIndex = -1;
+    el('suggest-reply').classList.add('is-hidden');
+    el('suggest-reply-q').textContent = '';
+    el('suggest-input').value = '';
+    for (const btn of el('suggest-list').querySelectorAll('.suggest-item')) {
+      btn.classList.remove('is-selected');
+    }
+  }
+
+  function selectSuggestion(index) {
+    const question = state.suggestions[index];
+    if (!question) return;
+    if (state.activeSuggestionIndex === index) {
+      resetSuggestionReply();
+      syncHeight();
+      return;
+    }
+    state.activeSuggestionIndex = index;
+    const buttons = el('suggest-list').querySelectorAll('.suggest-item');
+    buttons.forEach((btn, i) => btn.classList.toggle('is-selected', i === index));
+    el('suggest-reply-q').textContent = question;
+    el('suggest-reply').classList.remove('is-hidden');
+    el('suggest-input').value = '';
+    syncHeight();
+    el('suggest-input').focus({ preventScroll: true });
+  }
+
+  function applySuggestionReply() {
+    if (state.streaming) return;
+    const question = state.suggestions[state.activeSuggestionIndex];
+    const answer = el('suggest-input').value.trim();
+    if (!question || !answer) {
+      el('suggest-input').focus({ preventScroll: true });
+      return;
+    }
+
+    const baseDraft = el('draft').value.trim();
+    const cleanQ = question.replace(/[？?]+$/, '');
+    el('draft').value = baseDraft
+      ? `${baseDraft}\n补充（${cleanQ}）：${answer}`
+      : `${cleanQ}：${answer}`;
+    closePopover();
+    startOptimize();
   }
 
   function renderSuggestions() {
     const list = el('suggest-list');
     const fragment = document.createDocumentFragment();
-    for (const item of state.suggestions) {
+    state.suggestions.forEach((item, index) => {
       const li = document.createElement('li');
-      li.textContent = item;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'suggest-item';
+      const text = document.createElement('span');
+      text.className = 'suggest-item-text';
+      text.textContent = item;
+      const tag = document.createElement('span');
+      tag.className = 'suggest-item-tag';
+      tag.textContent = '补充';
+      btn.append(text, tag);
+      btn.addEventListener('click', () => selectSuggestion(index));
+      li.appendChild(btn);
       fragment.appendChild(li);
-    }
+    });
     list.replaceChildren(fragment);
+    resetSuggestionReply();
     if (!state.suggestions.length) closePopover();
     renderFooter();
   }
@@ -1003,6 +1087,11 @@
     if (!state.settingsOpen) return;
     if (state.hotkeyCapturing) stopHotkeyCapture();
     state.settingsOpen = false;
+    state.hotkeyCheck = null;
+    if (state.settings) {
+      state.themePref = state.settings.theme || 'system';
+      applyResolvedTheme(resolveTheme(state.themePref));
+    }
     syncChrome();
     reportUi();
     if (canUseBar()) {
@@ -1028,9 +1117,42 @@
     el('model').value = source.model || '';
     el('toggle-ball').checked = source.ballVisible !== false;
     el('toggle-clipboard').checked = !!source.autoLoadClipboard;
+    el('toggle-login').checked = !!source.openAtLogin;
+    state.themePref = ['system', 'light', 'dark'].includes(source.theme) ? source.theme : 'system';
+    renderThemeGroup();
     state.pendingHotkey = null;
+    state.hotkeyCheck = null;
     renderHotkeyButton();
     renderHotkeyStatus();
+  }
+
+  function renderThemeGroup() {
+    for (const btn of el('theme-group').querySelectorAll('.seg-btn')) {
+      const active = btn.dataset.theme === state.themePref;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+  }
+
+  function resolveTheme(pref) {
+    if (pref === 'dark' || pref === 'light') return pref;
+    return state.systemTheme === 'dark' ? 'dark' : 'light';
+  }
+
+  function applyResolvedTheme(theme) {
+    document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light';
+  }
+
+  function onTheme(payload) {
+    if (!payload) return;
+    if (payload.systemTheme === 'dark' || payload.systemTheme === 'light') {
+      state.systemTheme = payload.systemTheme;
+    }
+    if (!state.settingsOpen && (payload.theme === 'dark' || payload.theme === 'light')) {
+      applyResolvedTheme(payload.theme);
+    } else if (state.settingsOpen) {
+      applyResolvedTheme(resolveTheme(state.themePref));
+    }
   }
 
   async function saveSettings() {
@@ -1041,7 +1163,9 @@
       baseUrl: el('base-url').value.trim(),
       apiKey: el('api-key').value.trim(),
       model: el('model').value.trim(),
-      hotkey: state.pendingHotkey || (state.settings && state.settings.hotkey) || 'Control+Alt+P',
+      hotkey: state.pendingHotkey || (state.settings && state.settings.hotkey) || 'Alt+P',
+      theme: state.themePref || 'system',
+      openAtLogin: el('toggle-login').checked,
       autoLoadClipboard: el('toggle-clipboard').checked,
       ballVisible: el('toggle-ball').checked
     };
@@ -1050,6 +1174,10 @@
     if (!payload.baseUrl || !payload.apiKey || !payload.model) {
       el('save-error').textContent = '三项都要填写';
       renderFooter();
+      return;
+    }
+    if (state.pendingHotkey && state.hotkeyCheck && !state.hotkeyCheck.ok) {
+      el('save-error').textContent = state.hotkeyCheck.error || '快捷键不可用，请换一个组合';
       return;
     }
 
@@ -1133,21 +1261,45 @@
   /* ---------- 快捷键录制 ---------- */
 
   function renderHotkeyButton() {
-    const value = state.pendingHotkey || (state.settings && state.settings.hotkey) || 'Control+Alt+P';
+    const value = state.pendingHotkey || (state.settings && state.settings.hotkey) || 'Alt+P';
     el('hotkey-btn').textContent = prettifyAccelerator(value);
-    el('hotkey-btn').title = '点击录制新的快捷键';
+    el('hotkey-btn').title = '点击录制两键或三键快捷键';
   }
 
   function renderHotkeyStatus() {
     const node = el('hotkey-status');
-    if (state.meta && state.meta.hotkeyOk === false) {
-      node.textContent = '当前快捷键不可用，换一个组合';
+    node.classList.remove('is-ok');
+    if (state.hotkeyCheck) {
+      if (state.hotkeyCheck.ok) {
+        node.textContent = state.hotkeyCheck.status || '可用';
+        node.classList.add('is-ok');
+        node.classList.remove('is-hidden');
+      } else {
+        node.textContent = state.hotkeyCheck.error || '快捷键冲突，请换一个组合';
+        node.classList.remove('is-hidden');
+      }
+    } else if (state.meta && state.meta.hotkeyOk === false) {
+      node.textContent = '当前快捷键被占用，请换一个组合';
       node.classList.remove('is-hidden');
     } else {
       node.textContent = '';
       node.classList.add('is-hidden');
     }
     if (state.settingsOpen) syncHeight();
+  }
+
+  async function verifyPendingHotkey(combo) {
+    state.hotkeyCheck = null;
+    renderHotkeyStatus();
+    let result;
+    try {
+      result = await pm.checkHotkey(combo);
+    } catch (error) {
+      result = { ok: false, error: '快捷键检测失败' };
+    }
+    if (state.pendingHotkey !== combo) return;
+    state.hotkeyCheck = result;
+    renderHotkeyStatus();
   }
 
   function startHotkeyCapture() {
@@ -1190,8 +1342,10 @@
       return;
     }
 
-    state.pendingHotkey = modifiers.concat(key).join('+');
+    const combo = modifiers.concat(key).join('+');
+    state.pendingHotkey = combo;
     stopHotkeyCapture();
+    verifyPendingHotkey(combo);
   }
 
   function keyFromEvent(event) {
@@ -1237,7 +1391,9 @@
       baseUrl: '',
       apiKey: '',
       model: '',
-      hotkey: 'Control+Alt+P',
+      hotkey: 'Alt+P',
+      theme: 'system',
+      openAtLogin: false,
       autoLoadClipboard: false,
       ballVisible: true
     };
@@ -1271,13 +1427,14 @@
     const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
     const bridge = {
-      meta: async () => ({ hotkeyOk: true }),
+      meta: async () => ({ hotkeyOk: true, resolvedTheme: 'light', systemTheme: 'light' }),
       loadSettings: async () => ({ ...saved }),
       saveSettings: async (payload) => {
         saved = { ...saved, ...(payload || {}) };
         window.localStorage.setItem('pm.mock.settings', JSON.stringify(saved));
         return { ok: true, settings: { ...saved } };
       },
+      checkHotkey: async () => ({ ok: true, status: '可用' }),
       testConnection: async (payload) => {
         await delay(450);
         if (!payload || !payload.baseUrl || !payload.apiKey || !payload.model) {
@@ -1338,7 +1495,8 @@
       onDone: subscribe('opt:done'),
       onError: subscribe('opt:error'),
       onAborted: subscribe('opt:aborted'),
-      onBallVisibility: subscribe('app:ball-visibility')
+      onBallVisibility: subscribe('app:ball-visibility'),
+      onTheme: subscribe('app:theme')
     };
 
     window.__pmMock = {

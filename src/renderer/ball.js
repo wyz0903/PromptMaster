@@ -35,5 +35,15 @@
   });
 
   window.pm.onBallPop(pop);
+  window.pm.onTheme((payload) => {
+    if (payload && (payload.theme === 'dark' || payload.theme === 'light')) {
+      document.documentElement.dataset.theme = payload.theme;
+    }
+  });
+  window.pm.meta().then((meta) => {
+    if (meta && (meta.resolvedTheme === 'dark' || meta.resolvedTheme === 'light')) {
+      document.documentElement.dataset.theme = meta.resolvedTheme;
+    }
+  }).catch(() => {});
   requestAnimationFrame(pop);
 })();

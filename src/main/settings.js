@@ -8,7 +8,9 @@ const DEFAULTS = Object.freeze({
   baseUrl: '',
   apiKey: '',
   model: '',
-  hotkey: 'Control+Alt+P',
+  hotkey: 'Alt+P',
+  theme: 'system',
+  openAtLogin: false,
   autoLoadClipboard: false,
   ballVisible: true,
   panelWidth: 444,
@@ -63,6 +65,8 @@ async function load() {
     apiKey: await decodeKey(stored.apiKey),
     model: typeof stored.model === 'string' ? stored.model : DEFAULTS.model,
     hotkey: typeof stored.hotkey === 'string' && stored.hotkey ? stored.hotkey : DEFAULTS.hotkey,
+    theme: ['system', 'light', 'dark'].includes(stored.theme) ? stored.theme : DEFAULTS.theme,
+    openAtLogin: typeof stored.openAtLogin === 'boolean' ? stored.openAtLogin : DEFAULTS.openAtLogin,
     autoLoadClipboard: typeof stored.autoLoadClipboard === 'boolean'
       ? stored.autoLoadClipboard
       : DEFAULTS.autoLoadClipboard,
