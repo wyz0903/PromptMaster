@@ -1,0 +1,107 @@
+:root {
+  --ink: #221e1a;
+  --line: rgba(36, 33, 28, 0.18);
+  --line-strong: rgba(36, 33, 28, 0.3);
+  --accent: #c94430;
+  --accent-ring: rgba(178, 59, 43, 0.42);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: clip;
+  background: transparent;
+}
+
+body {
+  display: grid;
+  place-items: center;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.ball {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: linear-gradient(180deg, rgba(252, 250, 245, 0.98) 0%, rgba(244, 239, 230, 0.96) 100%);
+  color: var(--ink);
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    0 10px 24px -12px rgba(28, 23, 16, 0.52),
+    0 1.5px 3px rgba(28, 23, 16, 0.12);
+  transition:
+    transform 0.16s var(--ease),
+    background 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.ball:hover {
+  border-color: var(--line-strong);
+  background: linear-gradient(180deg, #ffffff 0%, #f8f4ec 100%);
+  transform: translateY(-1px) scale(1.03);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 14px 28px -12px rgba(28, 23, 16, 0.58),
+    0 2px 5px rgba(28, 23, 16, 0.13);
+}
+
+.ball:active {
+  transform: scale(0.96);
+}
+
+.ball:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+
+.monogram {
+  display: block;
+  transform: translateX(0.5px);
+  pointer-events: none;
+}
+
+.monogram .cursor {
+  fill: var(--accent);
+  transition: transform 0.16s var(--ease), fill 0.16s ease;
+}
+
+.ball:hover .monogram .cursor {
+  fill: #da4d37;
+  transform: translateX(2px);
+}
+
+.ball.is-pop {
+  animation: ball-pop 0.18s var(--ease);
+}
+
+@keyframes ball-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'none'">
+  <title>PromptMaster</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="resize-handle resize-w" data-edge="left" aria-hidden="true"></div>
+  <div class="resize-handle resize-e" data-edge="right" aria-hidden="true"></div>
+  <div id="sheet" class="sheet" data-mode="bar" data-view="draft">
+    <div class="drag-grip" aria-hidden="true"></div>
+    <svg class="mark" viewBox="0 0 256 256" width="22" height="22" aria-hidden="true">
+      <rect class="mark-bg" x="8" y="8" width="240" height="240" rx="56"/>
+      <path class="mark-ink" fill-rule="evenodd" d="M50 73H95A34.5 34.5 0 0 1 95 142H74V181H50ZM74 94V121H94A13.5 13.5 0 0 0 94 94Z"/>
+      <path class="mark-ink" d="M142 104H163V118H163.5C168.5 106 178 102.5 191 103.5V124.5C175.5 122.5 165.5 130 165.5 145V181H142Z"/>
+      <rect class="mark-cursor" x="177" y="166" width="30" height="15" rx="4.5"/>
+    </svg>
+    <span id="view-label" class="view-label">草稿</span>
+
+    <textarea id="draft" class="editor draft" rows="1" spellcheck="false" placeholder="写点什么" aria-label="草稿"></textarea>
+    <span id="result-rule" class="result-rule" aria-hidden="true"></span>
+    <textarea id="result" class="editor result" spellcheck="false" readonly aria-label="整理结果"></textarea>
+
+    <div class="actions">
+      <button id="btn-new" class="icon-btn" type="button" title="新任务（Ctrl+N）" aria-label="新任务">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+          <path d="M8 3.2v9.6M3.2 8h9.6"/>
+        </svg>
+      </button>
+      <button id="btn-settings" class="icon-btn" type="button" title="设置" aria-label="设置">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+          <path d="M2.8 5.2h10.4M2.8 10.8h10.4"/>
+          <circle cx="6" cy="5.2" r="1.55" fill="currentColor" stroke="none"/>
+          <circle cx="10.2" cy="10.8" r="1.55" fill="currentColor" stroke="none"/>
+        </svg>
+      </button>
+      <button id="btn-collapse" class="icon-btn" type="button" title="收起（Esc）" aria-label="收起">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4.4 6.6L8 10.2l3.6-3.6"/>
+        </svg>
+      </button>
+      <button id="btn-primary" class="btn-ink" type="button">整理</button>
+    </div>
+
+    <section id="view-settings" class="settings is-hidden">
+      <div class="settings-form">
+        <label class="field-row">
+          <span class="field-label">API 地址</span>
+          <input id="base-url" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="https://api.deepseek.com/v1">
+        </label>
+        <label class="field-row">
+          <span class="field-label">API Key</span>
+          <input id="api-key" class="input" type="password" spellcheck="false" autocomplete="off" placeholder="sk-…">
+        </label>
+        <label class="field-row">
+          <span class="field-label">模型</span>
+          <input id="model" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="deepseek-chat">
+        </label>
+        <div class="field-row">
+          <span class="field-label">快捷键</span>
+          <button id="hotkey-btn" class="hotkey-button" type="button" title="点击录制快捷键">Ctrl+Alt+P</button>
+          <span id="hotkey-status" class="field-note is-hidden"></span>
+        </div>
+        <div class="toggle-group">
+          <label class="toggle" title="显示悬浮球">
+            <span>悬浮球</span>
+            <input id="toggle-ball" class="switch-input" type="checkbox">
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+          <label class="toggle" title="唤起时载入剪贴板">
+            <span>载入剪贴板</span>
+            <input id="toggle-clipboard" class="switch-input" type="checkbox">
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+        </div>
+      </div>
+      <div class="settings-foot">
+        <button id="btn-test" class="text-btn" type="button">测试连接</button>
+        <span id="test-status" class="test-status" role="status"></span>
+        <span id="save-error" class="save-error" role="alert"></span>
+      </div>
+    </section>
+
+    <div id="suggest-popover" class="popover is-hidden">
+      <ul id="suggest-list" class="suggest-list"></ul>
+    </div>
+
+    <footer class="foot">
+      <div class="foot-left">
+        <span id="status" class="status" role="status"></span>
+        <button id="btn-suggest" class="suggest-chip is-hidden" type="button" aria-expanded="false" aria-controls="suggest-popover" title="可能遗漏的提示，不会自动加入结果">
+          <span class="chip-dot" aria-hidden="true"></span>遗漏 <span id="suggest-count">0</span>
+        </button>
+      </div>
+      <div class="foot-actions">
+        <button id="btn-view" class="text-btn is-hidden" type="button"></button>
+        <button id="btn-stop" class="text-btn is-hidden" type="button">停止</button>
+      </div>
+    </footer>
+
+    <span id="measure" class="measure" aria-hidden="true"></span>
+    <div id="editor-mirror" class="editor-mirror" aria-hidden="true"></div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

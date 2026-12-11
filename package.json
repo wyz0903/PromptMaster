@@ -1,0 +1,45 @@
+{
+  "name": "promptmaster",
+  "productName": "PromptMaster",
+  "version": "0.4.1",
+  "private": true,
+  "description": "悬浮球式的轻量提示词整理工具：一行展开、忠实整理草稿",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "icon": "node scripts/gen-icon.js",
+    "preview": "node scripts/serve.js",
+    "smoke": "node scripts/smoke.js",
+    "dist": "electron-builder --win portable"
+  },
+  "build": {
+    "appId": "io.promptmaster.app",
+    "productName": "PromptMaster",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "PromptMaster-${version}.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  }
+}
