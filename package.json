@@ -1,7 +1,7 @@
 {
   "name": "promptmaster",
   "productName": "PromptMaster",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "description": "悬浮球式的轻量提示词整理工具：一行展开、忠实整理草稿",
   "main": "src/main/main.js",
