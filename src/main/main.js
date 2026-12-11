@@ -63,6 +63,9 @@ let ballDragTimer = null;
 
 app.setName('PromptMaster');
 if (process.platform === 'win32') app.setAppUserModelId('io.promptmaster.app');
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-features', 'MediaRouter,CalculateNativeWinOcclusion');
 
 if (process.env.PM_USER_DATA) {
   app.setPath('userData', path.resolve(process.env.PM_USER_DATA));
@@ -89,9 +92,11 @@ async function bootstrap() {
   themePref = settings.theme || 'system';
   windowWidth = clampWidth(settings.panelWidth);
 
-  createPanelWindow();
   createBallWindow();
   placeBallAt(settings.ballX, settings.ballY);
+  if (!ballVisible || process.env.PM_SMOKE) {
+    ensurePanelWindow();
+  }
 
   hotkeyOk = registerHotkey(settings.hotkey);
   if (!hotkeyOk) {
@@ -130,6 +135,13 @@ async function bootstrap() {
 function pinOnTop(win) {
   if (!win || win.isDestroyed()) return;
   win.setAlwaysOnTop(true, 'screen-saver');
+}
+
+function ensurePanelWindow() {
+  if (!panelWin || panelWin.isDestroyed()) {
+    panelReady = false;
+    createPanelWindow();
+  }
 }
 
 function createPanelWindow() {
@@ -235,6 +247,7 @@ function createBallWindow() {
   ballWin.once('ready-to-show', () => {
     ballReady = true;
     maybeInitialShow();
+    setImmediate(ensurePanelWindow);
   });
 
   ballWin.on('minimize', () => {
@@ -285,6 +298,7 @@ function targetModeFor(options = {}) {
 }
 
 function showPanel(options = {}) {
+  ensurePanelWindow();
   if (!panelWin || panelWin.isDestroyed()) return;
   if (!panelReady) {
     pendingPanelShow = { ...(pendingPanelShow || {}), ...options };
