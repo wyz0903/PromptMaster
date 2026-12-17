@@ -1,14 +1,19 @@
 {
   "name": "promptmaster",
   "productName": "PromptMaster",
-  "version": "0.6.0",
+  "version": "0.9.1",
   "private": true,
+  "license": "MIT",
+  "repository": "https://github.com/wyz0903/PromptMaster",
   "description": "悬浮球式的轻量提示词整理工具：一行展开、忠实整理草稿",
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
     "icon": "node scripts/gen-icon.js",
     "preview": "node scripts/serve.js",
+    "test": "node --test scripts/unit.test.js && node scripts/test-api.js && node scripts/smoke.js",
+    "verify:release": "node scripts/verify-release.js",
+    "smoke:packed": "node scripts/smoke.js --packed",
     "smoke": "node scripts/smoke.js",
     "dist": "electron-builder --win portable"
   },
@@ -20,7 +25,6 @@
       "zh-CN",
       "en-US"
     ],
-    "afterPack": "scripts/after-pack.js",
     "directories": {
       "output": "release"
     },
@@ -45,6 +49,7 @@
     }
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "electron": "45.7.0",
     "electron-builder": "26.18.0"
   }

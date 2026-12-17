@@ -1,0 +1,232 @@
+'use strict';
+
+window.createLibrary = function ({ el, state, pm, syncHeight, append, status, close }) {
+  let domains = [];
+  let personal = { favorites: [], recent: [], custom: [] };
+  let items = [];
+  let section = 'dev';
+  let group = '';
+  let preview = null;
+  let editing = null;
+  let removing = false;
+  let selected = new Set();
+  const search = el('library-search');
+  const list = el('library-items');
+  const form = el('library-form');
+  const hidden = (node, off) => node.classList.toggle('is-hidden', off);
+
+  function index() {
+    items = [...domains, { id: 'custom', name: '我的', groups: [{ id: '', name: '自定义', items: personal.custom }] }]
+      .flatMap(d => d.groups.flatMap(g => g.items.map(i => ({
+        ...i, domain: d.id, group: g.id, groupName: g.name,
+        key: [i.label, i.hint, ...(i.tags || []), g.name, d.name, i.insert].join(' ').toLowerCase()
+      }))));
+  }
+  function matches(input) {
+    const words = input.trim().toLowerCase().split(/\s+/);
+    const score = i => {
+      const label = i.label.toLowerCase();
+      const rank = personal.recent.indexOf(i.id);
+      return (label === words[0] ? 500 : label.startsWith(words[0]) ? 200 : label.includes(words[0]) ? 100 : 0)
+        + (personal.favorites.includes(i.id) ? 50 : 0) + (rank < 0 ? 0 : 30 - rank);
+    };
+    return items.filter(i => words.every(q => i.key.includes(q))).sort((a, b) => score(b) - score(a));
+  }
+  async function change(action) {
+    try {
+      personal = await pm.personal(action);
+      index();
+      return true;
+    } catch (err) {
+      const message = err.message.split('Error: ').pop();
+      el('lib-error').textContent = el('lib-info').textContent = message;
+      if (!state.libraryOpen) status(message, 'error');
+      return false;
+    }
+  }
+  function used(ids) { return change({ type: 'used', ids }); }
+
+  function button(parent, label, cls, active, click) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.className = cls + (active ? ' is-active' : '');
+    b.setAttribute('aria-pressed', String(active));
+    b.onclick = click;
+    parent.append(b);
+    return b;
+  }
+  function show(item) {
+    if (preview === item) return;
+    preview = item;
+    el('lib-title').textContent = item ? item.label : '暂无词条';
+    el('lib-content').textContent = item ? item.insert : '切换分区或添加自己的词条';
+    el('lib-content').scrollTop = 0;
+    hidden(el('lib-edit'), item?.domain !== 'custom');
+    hidden(el('lib-favorite'), !item);
+    const starred = personal.favorites.includes(item?.id);
+    el('lib-favorite').textContent = starred ? '★ 已收藏' : '☆ 收藏';
+    el('lib-favorite').setAttribute('aria-pressed', String(starred));
+  }
+  function updateActions() {
+    el('lib-apply').disabled = !selected.size;
+    el('lib-apply').textContent = selected.size ? '加入草稿 · ' + selected.size : '加入草稿';
+    hidden(el('lib-reset'), !selected.size);
+    el('lib-info').textContent = selected.size ? '按点选顺序加入' : '点选可多选';
+    for (const card of list.querySelectorAll('.lib-card')) {
+      if (card.dataset.id) card.setAttribute('aria-pressed', String(selected.has(card.dataset.id)));
+    }
+  }
+  function render(keep) {
+    const q = search.value.trim();
+    const tabs = el('library-domains');
+    tabs.replaceChildren();
+    const sections = [...domains, { id: 'favorites', name: '收藏' }, { id: 'recent', name: '最近' }, { id: 'custom', name: '我的' }];
+    for (const d of sections) {
+      button(tabs, d.name, 'lib-tab', !q && section === d.id, () => {
+        section = d.id; group = ''; search.value = ''; render();
+      });
+    }
+    const groups = el('library-groups');
+    groups.replaceChildren();
+    const domain = domains.find(d => d.id === section);
+    hidden(groups, !!q || !domain);
+    if (domain && !q) {
+      group ||= domain.groups[0].id;
+      for (const g of domain.groups) {
+        button(groups, g.name, 'lib-subtab', group === g.id, () => { group = g.id; render(); });
+      }
+    }
+    let values;
+    if (q) values = matches(q);
+    else if (section === 'recent' || section === 'favorites') {
+      values = personal[section].map(id => items.find(i => i.id === id)).filter(Boolean);
+    } else values = items.filter(i => i.domain === section && (!group || i.group === group));
+    const scroll = list.scrollTop;
+    const frag = document.createDocumentFragment();
+    for (const i of values) {
+      const entry = document.createElement('div');
+      entry.className = 'lib-entry';
+      frag.append(entry);
+      const card = button(entry, '', 'lib-card', selected.has(i.id), () => {
+        if (selected.has(i.id)) selected.delete(i.id);
+        else selected.add(i.id);
+        show(i); updateActions();
+      });
+      card.dataset.id = i.id;
+      card.title = i.insert;
+      const label = document.createElement('span');
+      label.className = 'lib-card-label';
+      label.textContent = i.label;
+      const hint = document.createElement('span');
+      hint.className = 'lib-card-hint';
+      hint.textContent = i.hint;
+      card.append(label, hint);
+      card.onfocus = () => show(i);
+      card.onpointerenter = () => { if (!selected.size && section !== 'custom') show(i); };
+      const starred = personal.favorites.includes(i.id);
+      const star = button(entry, starred ? '★' : '☆', 'lib-card-favorite', starred, async () => {
+        if (await change({ type: 'favorite', id: i.id })) render(i.id);
+      });
+      star.title = (starred ? '取消收藏 ' : '收藏 ') + i.label;
+      star.setAttribute('aria-label', star.title);
+    }
+    list.replaceChildren(frag);
+    if (!values.length) {
+      const empty = document.createElement('div');
+      empty.className = 'lib-empty';
+      empty.textContent = q ? '没有匹配的词条' : '此分区还没有内容';
+      list.append(empty);
+    }
+    list.scrollTop = keep ? scroll : 0;
+    preview = undefined;
+    show(values.find(i => i.id === keep) || values[0] || null);
+    updateActions();
+    syncHeight();
+  }
+  function edit(item) {
+    editing = item || null;
+    removing = false;
+    el('lib-form-title').textContent = item ? '编辑自定义词条' : '新建自定义词条';
+    el('lib-label').value = item?.label || '';
+    el('lib-insert').value = item?.insert || '';
+    el('lib-error').textContent = '';
+    el('lib-delete').textContent = '删除';
+    hidden(el('lib-delete'), !item);
+    hidden(form, false);
+    hidden(el('library-browse'), true);
+    el('lib-label').focus();
+  }
+  function browse() {
+    hidden(form, true);
+    hidden(el('library-browse'), false);
+    render();
+    search.focus({ preventScroll: true });
+  }
+  function apply() {
+    if (!selected.size || state.streaming) return;
+    const ids = [...selected];
+    const chosen = ids.map(id => items.find(i => i.id === id)).filter(Boolean);
+    if (!chosen.length) return;
+    append(chosen.map(i => i.insert).join(chosen.some(i => i.insert.includes('\n')) ? '\n' : '；'));
+    close();
+    status('已加入 ' + chosen.length + ' 条');
+    el('draft').focus({ preventScroll: true });
+    used(chosen.map(i => i.id));
+  }
+  el('lib-apply').onclick = apply;
+  el('lib-reset').onclick = () => { selected.clear(); updateActions(); };
+  el('lib-create').onclick = () => edit();
+  el('lib-edit').onclick = () => edit(preview);
+  el('lib-cancel').onclick = browse;
+  el('lib-favorite').onclick = async () => {
+    if (!preview) return;
+    const id = preview.id;
+    if (await change({ type: 'favorite', id })) render(id);
+  };
+  el('lib-delete').onclick = async () => {
+    if (!removing) { removing = true; el('lib-delete').textContent = '确认删除'; return; }
+    const id = editing.id;
+    if (!await change({ type: 'delete', id })) return;
+    selected.delete(id);
+    browse();
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    el('lib-save').disabled = true;
+    const saved = await change({ type: 'save', id: editing?.id, label: el('lib-label').value, insert: el('lib-insert').value });
+    el('lib-save').disabled = false;
+    if (!saved) return;
+    section = 'custom'; group = ''; search.value = ''; browse();
+  };
+  search.oninput = () => render();
+  search.onkeydown = event => {
+    if (event.isComposing) return;
+    if (event.key === 'ArrowDown' || (event.key === 'Enter' && !event.ctrlKey)) {
+      event.preventDefault();
+      const first = list.querySelector('button');
+      if (event.key === 'Enter') first?.click();
+      else first?.focus();
+    }
+  };
+  return {
+    init(lib, data) {
+      domains = lib;
+      if (data) personal = data;
+      index();
+    },
+    open() { selected.clear(); search.value = ''; browse(); },
+    focus() { if (form.classList.contains('is-hidden')) search.focus({ preventScroll: true }); },
+    key(e) {
+      const editing = !form.classList.contains('is-hidden');
+      if (e.key === 'Escape' && editing) { e.preventDefault(); browse(); return true; }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        if (editing) form.requestSubmit(); else apply();
+        return true;
+      }
+      return e.key !== 'Escape';
+    },
+    matches, used
+  };
+};

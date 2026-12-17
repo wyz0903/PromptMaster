@@ -6,6 +6,12 @@ const research = require('./research.json');
 
 const LIBRARY = [dev, writing, research];
 
+for (const domain of LIBRARY) {
+  for (const group of domain.groups) {
+    for (const item of group.items) item.id = [domain.id, group.id, item.label].join('/');
+  }
+}
+
 function getLibrary() {
   return LIBRARY;
 }

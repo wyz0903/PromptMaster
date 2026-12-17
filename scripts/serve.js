@@ -24,6 +24,11 @@ const server = http.createServer((request, response) => {
     let pathname = decodeURIComponent(url.pathname);
     if (pathname === '/') pathname = '/index.html';
 
+    if (pathname === '/preview-items.js') {
+      response.writeHead(200, { 'Content-Type': MIME['.js'], 'Cache-Control': 'no-store' });
+      response.end('window.PMPreviewItems = ' + JSON.stringify(require('../src/library').getLibrary()));
+      return;
+    }
     const isAsset = pathname.startsWith('/assets/');
     const base = isAsset ? path.join(ROOT, 'assets') : path.join(ROOT, 'src', 'renderer');
     const relative = isAsset ? pathname.slice('/assets/'.length) : pathname.replace(/^\/+/, '');
@@ -46,6 +51,9 @@ const server = http.createServer((request, response) => {
         'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
         'Cache-Control': 'no-store'
       });
+      if (pathname === '/index.html') {
+        data = data.toString().replace('<script src="preview.js">', '<script src="preview-items.js"></script><script src="preview.js">');
+      }
       response.end(data);
     });
   } catch (error) {

@@ -1,8 +1,6 @@
 'use strict';
 
 (() => {
-  const MARKER = '---SUGGESTIONS---';
-  const TERMS_MARKER = '---TERMS---';
   const DEFAULT_BASE_URL = 'https://api.deepseek.com';
   const DEFAULT_MODEL = 'deepseek-flash';
   const BAR_SHEET_HEIGHT = 44;
@@ -12,8 +10,7 @@
   const MIN_EDITOR_HEIGHT = 27;
   const MAX_EDITOR_HEIGHT = 234;
 
-  const hasBridge = !!window.pm;
-  const pm = window.pm || createMockBridge();
+  const pm = window.pm || window.createMockBridge(defaultSettings);
   const el = (id) => document.getElementById(id);
   let renderQueued = false;
   let openTimer = null;
@@ -40,11 +37,13 @@
     suggestions: [],
     terms: [],
     activeSuggestionIndex: -1,
-    library: [],
-    libraryFlat: [],
     libraryOpen: false,
-    libraryDomain: 'dev',
-    libraryGroup: '',
+    snapshot: null,
+    undo: null,
+    retry: false,
+    pendingBase: null,
+    clearKey: false,
+    quality: 'fast',
     slashMatches: [],
     slashIndex: 0,
     slashRange: null,
@@ -58,22 +57,36 @@
     systemTheme: 'light',
     saving: false,
     testing: false,
+    update: null,
     lastCopiedText: ''
   };
 
+  const libraryUI = window.createLibrary({
+    el, state, pm, syncHeight, append: appendToDraft, status: setStatus, close: closeLibrary
+  });
+  const {
+    bindPreferences, setAdvancedOpen, saveSettings, applySettingsToForm, renderHotkeyStatus,
+    stopHotkeyCapture, onBallVisibility, onTheme, applyResolvedTheme, resolveTheme, setTestStatus,
+    renderUpdateState, onUpdate
+  } = window.createPreferences({
+    state, pm, el, DEFAULT_BASE_URL, DEFAULT_MODEL, defaultSettings,
+    syncHeight, renderFooter, closeSettings, setStatus
+  });
   init();
 
   async function init() {
     bind();
 
     let settings = defaultSettings();
-    let library = [];
+    let library = [], personal = null;
     try {
-      const [meta, loaded, lib] = await Promise.all([
+      const [meta, loaded, lib, mine] = await Promise.all([
         pm.meta(),
         pm.loadSettings(),
-        pm.loadLibrary ? pm.loadLibrary() : Promise.resolve([])
+        pm.loadLibrary(),
+        pm.personal().catch(() => { setStatus('个人词库读取失败，已保留原文件', 'error'); return null; })
       ]);
+      personal = mine;
       state.meta = meta;
       settings = loaded || settings;
       library = Array.isArray(lib) ? lib : [];
@@ -81,12 +94,13 @@
       console.error('读取设置失败', error);
     }
 
-    initLibraryData(library);
+    libraryUI.init(library, personal);
     state.settings = settings;
     state.systemTheme = (state.meta && state.meta.systemTheme === 'dark') ? 'dark' : 'light';
     applyResolvedTheme((state.meta && state.meta.resolvedTheme) || resolveTheme(settings.theme));
     applySettingsToForm(settings);
     renderHotkeyStatus();
+    renderUpdateState(state.meta && state.meta.update);
 
     pm.onSummon(onSummon);
     pm.onNav(onNav);
@@ -99,6 +113,7 @@
     pm.onAborted(onAborted);
     pm.onBallVisibility(onBallVisibility);
     pm.onTheme(onTheme);
+    if (pm.onUpdate) pm.onUpdate(onUpdate);
 
     applyMode('bar', { focus: false });
     applyView('draft', { focus: false });
@@ -108,6 +123,17 @@
     } else {
       reportUi();
     }
+  }
+
+  let pendingLayout = false;
+  function queueLayout() {
+    if (pendingLayout) return;
+    pendingLayout = true;
+    requestAnimationFrame(() => {
+      pendingLayout = false;
+      syncHeight();
+      reportUi();
+    });
   }
 
   function bind() {
@@ -120,15 +146,25 @@
     el('btn-collapse').addEventListener('click', toggleSize);
     el('btn-suggest').addEventListener('click', togglePopover);
 
+    el('btn-undo').onclick = undo;
+    el('btn-diff').onclick = compare;
+    el('close-diff').onclick = closeDialogs;
+    el('btn-retry').onclick = () => startOptimize();
+    el('from-draft').onclick = () => commitAddition(el('draft').value);
+    el('from-result').onclick = () => commitAddition(el('result').value);
+    el('cancel-base').onclick = closeDialogs;
+    el('draft').addEventListener('selectionchange', () => {
+      if (state.slashRange && !slashValid()) closeSlashMenu();
+    });
     el('draft').addEventListener('input', (event) => {
+      state.retry = false;
       setStatus('');
       if (!isAutoCollapseEligible()) clearAutoCollapse();
       if (!event.isComposing) {
         maybeExpandFromOverflow();
         updateSlashMenu();
       }
-      syncHeight();
-      reportUi();
+      queueLayout();
     });
     el('draft').addEventListener('compositionstart', () => {
       state.composing = true;
@@ -142,10 +178,10 @@
       reportUi();
     });
     el('result').addEventListener('input', () => {
+      state.retry = false;
       setStatus('');
       if (!isAutoCollapseEligible()) clearAutoCollapse();
-      syncHeight();
-      reportUi();
+      queueLayout();
     });
 
     const sheet = el('sheet');
@@ -233,12 +269,7 @@
       reportUi();
     });
 
-    el('btn-test').addEventListener('click', testConnection);
-    el('hotkey-btn').addEventListener('click', startHotkeyCapture);
-    el('btn-advanced').addEventListener('click', toggleAdvanced);
-    el('base-url').addEventListener('input', updateAdvancedSummary);
-    el('model').addEventListener('input', updateAdvancedSummary);
-    el('library-search').addEventListener('input', () => renderLibraryItems());
+    bindPreferences();
     el('btn-suggest-apply').addEventListener('click', applySuggestionReply);
     el('suggest-input').addEventListener('keydown', (event) => {
       if (event.isComposing) return;
@@ -249,25 +280,17 @@
       }
     });
 
-    for (const btn of el('theme-group').querySelectorAll('.seg-btn')) {
-      btn.addEventListener('click', () => {
-        const next = btn.dataset.theme || 'system';
-        state.themePref = next;
-        renderThemeGroup();
-        applyResolvedTheme(resolveTheme(next));
-      });
-    }
-
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('click', (event) => {
       const target = event.target;
+      if (!target.closest('#choose-base,#comparison,#btn-diff,#suggest-popover') && !state.streaming) closeDialogs();
       if (!el('suggest-popover').classList.contains('is-hidden')) {
         if (!el('suggest-popover').contains(target) && !el('btn-suggest').contains(target)) {
           closePopover();
         }
       }
       if (state.libraryOpen) {
-        if (!el('library-popover').contains(target) && !el('btn-library').contains(target)) {
+        if (!event.composedPath().includes(el('library-popover')) && !event.composedPath().includes(el('btn-library'))) {
           closeLibrary();
         }
       }
@@ -293,6 +316,12 @@
     if (state.hotkeyCapturing || event.isComposing) return;
     const mod = event.ctrlKey || event.metaKey;
 
+    if (state.libraryOpen && libraryUI.key(event)) return;
+    if (state.pendingBase !== null || !el('comparison').classList.contains('is-hidden')) {
+      if (event.key === 'Escape') { event.preventDefault(); closeDialogs(); }
+      return;
+    }
+    if (state.slashRange && !slashValid()) closeSlashMenu();
     if (state.slashRange && state.slashMatches.length) {
       if (event.key === 'ArrowDown') {
         event.preventDefault();
@@ -350,6 +379,7 @@
       event.key === 'Enter'
       && !event.shiftKey
       && !mod
+      && event.target === el('draft')
       && state.mode === 'bar'
       && state.view === 'draft'
       && !state.settingsOpen
@@ -449,6 +479,7 @@
       requestAnimationFrame(() => {
         resetSheetScroll();
         const active = document.activeElement;
+        if (state.libraryOpen) { libraryUI.focus(); return; }
         if (active === el('draft') || active === el('result')) return;
         focusCurrent();
       });
@@ -579,6 +610,11 @@
     const isResult = state.view === 'result';
     const hasResult = !!el('result').value.trim();
     const primary = el('btn-primary');
+    el('btn-library').disabled = busy;
+    const available = !state.settingsOpen && !busy;
+    el('btn-undo').classList.toggle('is-hidden', !available || !state.undo);
+    el('btn-diff').classList.toggle('is-hidden', !available || !isResult || !hasResult || !state.snapshot);
+    el('btn-retry').classList.toggle('is-hidden', !available || !state.retry);
 
     el('sheet').dataset.foot = hasFooter() ? '1' : '0';
 
@@ -593,7 +629,7 @@
       el('btn-suggest').classList.add('is-hidden');
     } else if (!busy) {
       primary.textContent = isResult ? '复制' : '整理';
-      primary.disabled = isResult ? !hasResult : !el('draft').value.trim();
+      primary.disabled = state.libraryOpen || (isResult ? !hasResult : !el('draft').value.trim());
       primary.title = isResult
         ? '复制并收起（Ctrl+Enter）'
         : state.mode === 'bar'
@@ -618,6 +654,7 @@
   }
 
   function setStatus(text, kind) {
+    if (!text && !state.statusText) { renderFooter(); return; }
     state.statusText = text || '';
     const node = el('status');
     node.textContent = state.statusText;
@@ -628,6 +665,7 @@
   }
 
   function focusCurrent() {
+    if (state.libraryOpen) { libraryUI.focus(); return; }
     if (state.settingsOpen) {
       el('api-key').focus({ preventScroll: true });
       resetSheetScroll();
@@ -651,14 +689,19 @@
     resetSheetScroll();
   }
 
+  let measurement = null;
   function measureEditorHeight(node, isResult) {
     const sheetWidth = Math.max(292, el('sheet').clientWidth || (window.innerWidth - WINDOW_INSET));
     const horizontalInset = isResult ? 39 : 36;
     const mirror = el('editor-mirror');
-    mirror.style.width = `${Math.max(120, sheetWidth - horizontalInset)}px`;
+    const width = Math.max(120, sheetWidth - horizontalInset);
+    if (measurement?.width === width && measurement.text === node.value) return measurement.height;
+    if (mirror.style.width !== width + 'px') mirror.style.width = width + 'px';
     const value = node.value;
-    mirror.textContent = !value ? '\u200b' : (value.endsWith('\n') ? value + '\u200b' : value);
-    return mirror.offsetHeight;
+    const text = !value ? '\u200b' : (value.endsWith('\n') ? value + '\u200b' : value);
+    if (mirror.textContent !== text) mirror.textContent = text;
+    measurement = { width, text: value, height: mirror.offsetHeight };
+    return measurement.height;
   }
 
   function computePanelSheetHeight() {
@@ -684,6 +727,8 @@
     if (!popover.classList.contains('is-hidden')) {
       sheetHeight = Math.max(sheetHeight, 52 + popover.offsetHeight + 48);
     }
+    if (!el('comparison').classList.contains('is-hidden')) sheetHeight = Math.max(sheetHeight, 100 + el('comparison').offsetHeight);
+    if (state.pendingBase !== null) sheetHeight = Math.max(sheetHeight, 202);
     if (state.libraryOpen) {
       const lib = el('library-popover');
       sheetHeight = Math.max(sheetHeight, 56 + lib.offsetHeight + 16);
@@ -692,7 +737,7 @@
       const slash = el('slash-menu');
       sheetHeight = Math.max(sheetHeight, 56 + slash.offsetHeight + 48);
     }
-    return Math.round(sheetHeight);
+    return Math.min(482, Math.round(sheetHeight));
   }
 
   function computeDesiredSheetHeight() {
@@ -718,12 +763,16 @@
     pm.expand(targetWindowHeight);
   }
 
+  let lastReport = '';
   function reportUi() {
     const preferPanel = state.settingsOpen
       || state.streaming
       || !!el('result').value.trim()
       || draftNeedsPanel(el('draft').value);
     const panelHeight = computePanelSheetHeight() + WINDOW_INSET;
+    const next = preferPanel + '/' + panelHeight;
+    if (next === lastReport) return;
+    lastReport = next;
     pm.reportUi({ preferPanel, panelHeight });
   }
 
@@ -733,7 +782,7 @@
     const sheetWidth = Math.max(292, el('sheet').clientWidth || (window.innerWidth - WINDOW_INSET));
     const available = Math.max(96, sheetWidth - 48 - 158 - 6);
     const measure = el('measure');
-    measure.textContent = text;
+    if (measure.textContent !== text) measure.textContent = text;
     return measure.offsetWidth > available;
   }
 
@@ -747,45 +796,14 @@
 
   /* ---------- 词库与 / 速查 ---------- */
 
-  function initLibraryData(domains) {
-    state.library = Array.isArray(domains) ? domains : [];
-    const flat = [];
-    for (const domain of state.library) {
-      for (const group of domain.groups || []) {
-        for (const item of group.items || []) {
-          flat.push({
-            ...item,
-            domainId: domain.id,
-            domainName: domain.name,
-            groupId: group.id,
-            groupName: group.name,
-            searchKey: [
-              item.label,
-              item.hint,
-              ...(item.tags || []),
-              group.name,
-              domain.name
-            ].join(' ').toLowerCase()
-          });
-        }
-      }
-    }
-    state.libraryFlat = flat;
-    if (state.library.length) {
-      state.libraryDomain = state.library[0].id;
-      const firstGroup = state.library[0].groups && state.library[0].groups[0];
-      state.libraryGroup = firstGroup ? firstGroup.id : '';
-    }
-  }
-
   function toggleLibrary() {
-    if (state.settingsOpen) return;
+    if (state.settingsOpen || state.streaming) return;
     if (state.libraryOpen) closeLibrary();
     else openLibrary();
   }
 
   function openLibrary() {
-    if (!state.library.length) return;
+    closeDialogs();
     clearAutoCollapse();
     closePopover();
     closeSlashMenu();
@@ -794,119 +812,25 @@
     el('library-popover').classList.remove('is-hidden');
     el('btn-library').classList.add('is-active');
     el('btn-library').setAttribute('aria-expanded', 'true');
-    el('library-search').value = '';
-    renderLibrary();
+    libraryUI.open();
     if (state.mode !== 'panel') {
       expandToPanel({ focus: false });
     } else {
       syncHeight();
     }
+    renderFooter();
     el('library-search').focus({ preventScroll: true });
   }
 
   function closeLibrary() {
     if (!state.libraryOpen) return;
     state.libraryOpen = false;
+    renderFooter();
     el('library-popover').classList.add('is-hidden');
     el('btn-library').classList.remove('is-active');
     el('btn-library').setAttribute('aria-expanded', 'false');
     if (state.mode === 'panel') syncHeight();
-  }
-
-  function renderLibrary() {
-    const domainsNode = el('library-domains');
-    const frag = document.createDocumentFragment();
-    for (const domain of state.library) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'lib-tab' + (domain.id === state.libraryDomain ? ' is-active' : '');
-      btn.textContent = domain.name;
-      btn.addEventListener('click', () => {
-        state.libraryDomain = domain.id;
-        const firstGroup = domain.groups && domain.groups[0];
-        state.libraryGroup = firstGroup ? firstGroup.id : '';
-        el('library-search').value = '';
-        renderLibrary();
-      });
-      frag.appendChild(btn);
-    }
-    domainsNode.replaceChildren(frag);
-    renderLibraryGroups();
-    renderLibraryItems();
-  }
-
-  function renderLibraryGroups() {
-    const groupsNode = el('library-groups');
-    const query = el('library-search').value.trim();
-    if (query) {
-      groupsNode.classList.add('is-hidden');
-      return;
-    }
-    groupsNode.classList.remove('is-hidden');
-    const domain = state.library.find((d) => d.id === state.libraryDomain) || state.library[0];
-    const frag = document.createDocumentFragment();
-    for (const group of (domain && domain.groups) || []) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'lib-subtab' + (group.id === state.libraryGroup ? ' is-active' : '');
-      btn.textContent = group.name;
-      btn.addEventListener('click', () => {
-        state.libraryGroup = group.id;
-        renderLibraryGroups();
-        renderLibraryItems();
-      });
-      frag.appendChild(btn);
-    }
-    groupsNode.replaceChildren(frag);
-  }
-
-  function renderLibraryItems() {
-    renderLibraryGroups();
-    const listNode = el('library-items');
-    const query = el('library-search').value.trim().toLowerCase();
-    let items = [];
-    if (query) {
-      items = state.libraryFlat.filter((it) => it.searchKey.includes(query));
-    } else {
-      items = state.libraryFlat.filter(
-        (it) => it.domainId === state.libraryDomain && (!state.libraryGroup || it.groupId === state.libraryGroup)
-      );
-    }
-
-    const frag = document.createDocumentFragment();
-    if (!items.length) {
-      const empty = document.createElement('div');
-      empty.className = 'lib-empty';
-      empty.textContent = '没有匹配的词条';
-      frag.appendChild(empty);
-    } else {
-      for (const item of items) {
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.className = 'lib-card' + (item.type === 'block' ? ' is-block' : '');
-        const head = document.createElement('div');
-        head.className = 'lib-card-head';
-        const label = document.createElement('span');
-        label.className = 'lib-card-label';
-        label.textContent = item.label;
-        head.appendChild(label);
-        if (item.type === 'block') {
-          const badge = document.createElement('span');
-          badge.className = 'lib-card-badge';
-          badge.textContent = '指令块';
-          head.appendChild(badge);
-        }
-        const hint = document.createElement('span');
-        hint.className = 'lib-card-hint';
-        hint.textContent = item.hint;
-        card.append(head, hint);
-        card.title = item.insert;
-        card.addEventListener('click', () => insertLibraryItem(item));
-        frag.appendChild(card);
-      }
-    }
-    listNode.replaceChildren(frag);
-    if (state.libraryOpen) syncHeight();
+    if (!state.settingsOpen && !state.streaming) focusCurrent();
   }
 
   function appendToDraft(text) {
@@ -924,14 +848,14 @@
     reportUi();
   }
 
-  function insertLibraryItem(item) {
-    if (state.view === 'result' && !state.streaming) applyView('draft', { focus: false });
-    appendToDraft(item.insert);
-    setStatus(`已加入「${item.label}」`);
+  function slashValid() {
+    const draft = el('draft'), r = state.slashRange;
+    return r && draft.selectionStart === r.end && draft.selectionEnd === r.end &&
+      draft.value.slice(r.start, r.end) === r.text;
   }
 
   function updateSlashMenu() {
-    if (state.settingsOpen || state.view !== 'draft' || state.streaming || !state.libraryFlat.length) {
+    if (state.settingsOpen || state.view !== 'draft' || state.streaming) {
       closeSlashMenu();
       return;
     }
@@ -949,17 +873,14 @@
     }
     const query = match[1].toLowerCase();
     const slashStart = pos - match[1].length - 1;
-    const matches = (query
-      ? state.libraryFlat.filter((it) => it.searchKey.includes(query))
-      : state.libraryFlat
-    ).slice(0, 6);
+    const matches = libraryUI.matches(query).slice(0, 6);
 
     if (!matches.length) {
       closeSlashMenu();
       return;
     }
 
-    state.slashRange = { start: slashStart, end: pos };
+    state.slashRange = { start: slashStart, end: pos, text: before.slice(slashStart) };
     state.slashMatches = matches;
     state.slashIndex = Math.min(state.slashIndex, matches.length - 1);
     el('slash-menu').classList.remove('is-hidden');
@@ -998,12 +919,14 @@
       frag.appendChild(btn);
     });
     node.replaceChildren(frag);
+    node.querySelector('.is-active')?.scrollIntoView({ block: 'nearest' });
   }
 
   function applySlashMatch(index) {
     const item = state.slashMatches[index];
     const range = state.slashRange;
-    if (!item || !range) return;
+    if (!item || !slashValid()) { closeSlashMenu(); return; }
+    libraryUI.used([item.id]);
     const draft = el('draft');
     const before = draft.value.slice(0, range.start);
     const after = draft.value.slice(range.end);
@@ -1029,6 +952,7 @@
   /* ---------- 遗漏与专业词推荐 ---------- */
 
   function togglePopover() {
+    closeDialogs();
     if (!state.suggestions.length && !state.terms.length) return;
     if (el('suggest-popover').classList.contains('is-hidden')) {
       closeLibrary();
@@ -1086,20 +1010,87 @@
       return;
     }
 
-    const baseDraft = el('draft').value.trim();
     const cleanQ = question.replace(/[？?]+$/, '');
-    el('draft').value = baseDraft
-      ? `${baseDraft}\n补充（${cleanQ}）：${answer}`
-      : `${cleanQ}：${answer}`;
-    closePopover();
-    startOptimize();
+    queueAddition('补充（' + cleanQ + '）：' + answer);
   }
 
   function applyRecommendedTerm(term) {
-    if (state.streaming || !term || !term.insert) return;
-    appendToDraft(term.insert);
+    if (!state.streaming && term?.insert) queueAddition(term.insert);
+  }
+
+  function queueAddition(text) {
     closePopover();
-    startOptimize();
+    state.pendingBase = text;
+    const draft = el('draft').value.trim(), result = el('result').value.trim();
+    const resultEdited = state.snapshot && result !== state.snapshot.result;
+    if (resultEdited && draft !== state.snapshot.draft && result && draft && result !== draft) {
+      el('choose-base').classList.remove('is-hidden');
+      syncHeight();
+      el('from-result').focus();
+      return;
+    }
+    commitAddition((resultEdited && result) || draft || result);
+  }
+
+  function commitAddition(base) {
+    if (state.pendingBase === null || state.streaming) return;
+    const before = captureTask();
+    const text = state.pendingBase;
+    closeDialogs();
+    el('draft').value = [base.trim(), text].filter(Boolean).join('\n');
+    startOptimize(before);
+  }
+
+  function captureTask() {
+    return {
+      draft: el('draft').value, result: el('result').value,
+      view: state.view, snapshot: state.snapshot,
+      suggestions: state.suggestions.slice(), terms: state.terms.slice()
+    };
+  }
+
+  function closeDialogs() {
+    const open = state.pendingBase !== null || !el('comparison').classList.contains('is-hidden');
+    state.pendingBase = null;
+    el('comparison').classList.add('is-hidden');
+    el('choose-base').classList.add('is-hidden');
+    el('changes').replaceChildren();
+    if (open) syncHeight();
+  }
+
+  function compare() {
+    if (!state.snapshot) return;
+    if (!el('comparison').classList.contains('is-hidden')) return closeDialogs();
+    closeLibrary();
+    closePopover();
+    const nodes = window.PMText.diff(state.snapshot.draft, el('result').value).map(part => {
+      const node = document.createElement(part.kind);
+      node.textContent = part.text;
+      return node;
+    });
+    el('changes').replaceChildren(...nodes);
+    el('comparison').classList.remove('is-hidden');
+    el('changes').scrollTop = 0;
+    syncHeight();
+    el('changes').focus({ preventScroll: true });
+  }
+
+  function undo() {
+    if (!state.undo || state.streaming) return;
+    closeDialogs();
+    closeLibrary();
+    closePopover();
+    closeSlashMenu();
+    const before = state.undo;
+    state.undo = null;
+    state.retry = false;
+    state.fullText = '';
+    el('draft').value = before.draft;
+    el('result').value = before.result;
+    Object.assign(state, { snapshot: before.snapshot, suggestions: before.suggestions, terms: before.terms });
+    renderSuggestions();
+    setStatus('');
+    applyView(before.view);
   }
 
   function renderSuggestions() {
@@ -1146,7 +1137,7 @@
 
   /* ---------- 整理流程 ---------- */
 
-  async function startOptimize() {
+  async function startOptimize(before = captureTask()) {
     if (state.streaming || state.settingsOpen) return;
 
     const draft = el('draft').value.trim();
@@ -1169,27 +1160,30 @@
     closeSlashMenu();
 
     const token = `${Date.now()}.${++state.seq}`;
-    beginStreaming(token);
+    beginStreaming(token, before, draft);
 
     let response;
     try {
       response = await pm.optimize(draft, token);
     } catch (error) {
+      if (state.token !== token) return;
       finishWithError((error && error.message) || '无法开始');
       return;
     }
+    if (state.token !== token) return;
     if (!response || response.ok === false) {
       finishWithError((response && response.error) || '无法开始');
     }
   }
 
-  function beginStreaming(token) {
+  function beginStreaming(token, before, draft) {
     clearAutoCollapse();
-    state.backup = {
-      result: el('result').value,
-      suggestions: state.suggestions.slice(),
-      terms: state.terms.slice()
-    };
+    closeDialogs();
+    if (!state.retry) state.backup = before;
+    else state.backup = state.undo || before;
+    state.retry = false;
+    state.requestDraft = draft;
+    state.markers = window.PMText.markers(draft);
     state.fullText = '';
     state.suggestions = [];
     state.terms = [];
@@ -1223,48 +1217,18 @@
   }
 
   function renderResult(final) {
-    const raw = state.fullText || '';
-    const markIndex = raw.indexOf(MARKER);
-    const termsOnlyIndex = markIndex === -1 ? raw.indexOf(TERMS_MARKER) : -1;
-    const cutIndex = markIndex !== -1 ? markIndex : termsOnlyIndex;
-
-    let body = cutIndex === -1 ? stripPartialMarker(raw) : raw.slice(0, cutIndex);
-    let suggestionsTail = '';
-    let termsTail = '';
-
-    if (markIndex !== -1) {
-      const afterSuggest = raw.slice(markIndex + MARKER.length);
-      const tIndex = afterSuggest.indexOf(TERMS_MARKER);
-      if (tIndex === -1) {
-        suggestionsTail = afterSuggest;
-      } else {
-        suggestionsTail = afterSuggest.slice(0, tIndex);
-        termsTail = afterSuggest.slice(tIndex + TERMS_MARKER.length);
-      }
-    } else if (termsOnlyIndex !== -1) {
-      termsTail = raw.slice(termsOnlyIndex + TERMS_MARKER.length);
-    }
-
-    body = body.replace(/^\s+/, '');
-    if (final) body = body.replace(/\s+$/, '');
-
+    const [body, suggestionsTail, termsTail] = window.PMText.splitResponse(state.fullText, state.markers, final);
     const area = el('result');
-    area.value = body;
-    syncHeight();
-    area.scrollTop = area.scrollHeight;
+    if (area.value !== body) {
+      area.value = body;
+      syncHeight();
+      area.scrollTop = area.scrollHeight;
+    }
+    if (!final) return;
     state.suggestions = parseSuggestions(suggestionsTail);
     state.terms = parseTerms(termsTail);
 
     if (final) renderSuggestions();
-  }
-
-  function stripPartialMarker(text) {
-    for (const marker of [MARKER, TERMS_MARKER]) {
-      for (let count = Math.min(marker.length - 1, text.length); count >= 2; count -= 1) {
-        if (text.endsWith(marker.slice(0, count))) return text.slice(0, -count);
-      }
-    }
-    return text;
   }
 
   function parseTerms(tail) {
@@ -1282,7 +1246,7 @@
       } else {
         items.push({ label: text.slice(0, 12), insert: text });
       }
-      if (items.length >= 4) break;
+      if (items.length >= 3) break;
     }
     return items;
   }
@@ -1302,7 +1266,7 @@
 
   function onDone(payload) {
     if (!payload || payload.token !== state.token || !state.streaming) return;
-    if (!state.fullText && typeof payload.text === 'string') state.fullText = payload.text;
+    if (typeof payload.text === 'string') state.fullText = payload.text;
 
     if (!state.fullText.trim()) {
       finishWithError('没有收到内容');
@@ -1321,6 +1285,8 @@
     }
 
     el('result').readOnly = false;
+    state.undo = state.backup;
+    state.snapshot = { draft: state.requestDraft, result: el('result').value.trim() };
     state.backup = null;
     setStatus('');
     renderFooter();
@@ -1336,66 +1302,32 @@
   }
 
   function onAborted(payload) {
-    if (!payload || payload.token !== state.token || !state.streaming) return;
-
-    const hadOutput = !!state.fullText.trim();
-    state.streaming = false;
-    state.token = null;
-    el('sheet').classList.remove('is-streaming');
-
-    if (hadOutput) {
-      renderResult(true);
-      el('result').readOnly = false;
-      state.backup = null;
-      setStatus('已停止');
-      renderFooter();
-      reportUi();
-      if (!state.settingsOpen) focusCurrent();
-    } else {
-      restoreBackup();
-      el('result').readOnly = false;
-      applyView('draft');
-      setStatus('已停止');
-      reportUi();
-      if (!state.settingsOpen) focusCurrent();
-    }
+    if (payload?.token === state.token && state.streaming) finishWithError('已停止', true);
   }
 
-  function finishWithError(message) {
-    const hadOutput = !!state.fullText.trim();
+  function finishWithError(message, stopped = false) {
     state.streaming = false;
     state.token = null;
+    state.retry = true;
     el('sheet').classList.remove('is-streaming');
-
-    if (hadOutput) {
-      renderResult(true);
-      el('result').readOnly = false;
-      state.backup = null;
-      applyView('result', { focus: false });
-      setStatus(message, 'error');
-      reportUi();
-      if (!state.settingsOpen) focusCurrent();
-    } else {
-      restoreBackup();
-      el('result').readOnly = false;
-      applyView('draft', { focus: false });
-      setStatus(message, 'error');
-      reportUi();
-      if (!state.settingsOpen) focusCurrent();
+    el('result').readOnly = false;
+    renderResult(true);
+    const partial = !!el('result').value.trim();
+    if (partial) {
+      state.snapshot = { draft: state.requestDraft, result: el('result').value.trim() };
+    } else if (state.backup) {
+      el('result').value = state.backup.result;
+      state.suggestions = state.backup.suggestions;
+      state.terms = state.backup.terms;
+      state.snapshot = state.backup.snapshot;
+      renderSuggestions();
     }
-  }
-
-  function restoreBackup() {
-    if (!state.backup) {
-      el('result').value = '';
-      state.suggestions = [];
-      state.terms = [];
-      return;
-    }
-    el('result').value = state.backup.result;
-    state.suggestions = state.backup.suggestions;
-    state.terms = state.backup.terms || [];
+    state.undo = state.backup;
     state.backup = null;
+    applyView(partial ? 'result' : 'draft', { focus: false });
+    setStatus((partial ? '未完成 · ' : '') + message, stopped ? '' : 'error');
+    reportUi();
+    if (!state.settingsOpen) focusCurrent();
   }
 
   function abortOptimize() {
@@ -1430,7 +1362,10 @@
     state.suggestions = [];
     state.terms = [];
     state.backup = null;
-
+    state.undo = state.snapshot = null;
+    state.requestDraft = '';
+    state.retry = false;
+    closeDialogs();
     closePopover();
     closeLibrary();
     closeSlashMenu();
@@ -1449,19 +1384,16 @@
     focusCurrent();
   }
 
-  function onSummon(payload) {
+  async function onSummon(payload) {
     if (state.settingsOpen) {
       setTimeout(() => el('api-key').focus({ preventScroll: true }), 20);
       return;
     }
 
-    const clipboardText = payload && typeof payload.clipboardText === 'string' ? payload.clipboardText : '';
-    if (
-      state.settings
-      && state.settings.autoLoadClipboard
-      && state.view === 'draft'
-      && !state.streaming
-    ) {
+    if (state.settings?.autoLoadClipboard && state.view === 'draft' &&
+        !state.streaming && !el('draft').value.trim() && !state.libraryOpen) {
+      const clipboardText = payload?.clipboardText ?? await pm.readForSummon(payload?.token).catch(() => '');
+      if (state.streaming || state.settingsOpen || state.libraryOpen || state.view !== 'draft' || !state.settings.autoLoadClipboard) return;
       const owned = state.lastCopiedText && clipboardText.trim() === state.lastCopiedText.trim();
       if (clipboardText.trim() && !el('draft').value.trim() && !owned) {
         el('draft').value = clipboardText;
@@ -1510,6 +1442,7 @@
   function openSettings() {
     if (state.settingsOpen) return;
     clearAutoCollapse();
+    closeDialogs();
     state.settingsOpen = true;
     applySettingsToForm(state.settings);
     setAdvancedOpen(false);
@@ -1528,36 +1461,10 @@
     setTimeout(() => el('api-key').focus({ preventScroll: true }), 40);
   }
 
-  function setAdvancedOpen(open) {
-    state.advancedOpen = !!open;
-    el('btn-advanced').setAttribute('aria-expanded', state.advancedOpen ? 'true' : 'false');
-    el('advanced-fields').classList.toggle('is-hidden', !state.advancedOpen);
-    if (state.settingsOpen) syncHeight();
-  }
-
-  function toggleAdvanced() {
-    setAdvancedOpen(!state.advancedOpen);
-  }
-
-  function updateAdvancedSummary() {
-    const url = (el('base-url').value || DEFAULT_BASE_URL).trim();
-    const model = (el('model').value || DEFAULT_MODEL).trim();
-    let host = '自定义接口';
-    if (/deepseek\.com/i.test(url)) {
-      host = 'DeepSeek';
-    } else {
-      try {
-        host = new URL(url).hostname;
-      } catch (error) {
-        host = url || 'DeepSeek';
-      }
-    }
-    el('advanced-summary').textContent = `${host} · ${model}`;
-  }
-
   function closeSettings() {
     if (!state.settingsOpen) return;
     if (state.hotkeyCapturing) stopHotkeyCapture();
+    el('api-key').value = '';
     state.settingsOpen = false;
     state.hotkeyCheck = null;
     if (state.settings) {
@@ -1582,287 +1489,26 @@
       && !draftNeedsPanel(el('draft').value);
   }
 
-  function applySettingsToForm(settings) {
-    const source = settings || defaultSettings();
-    el('base-url').value = source.baseUrl || DEFAULT_BASE_URL;
-    el('api-key').value = source.apiKey || '';
-    el('model').value = source.model || DEFAULT_MODEL;
-    el('toggle-ball').checked = source.ballVisible !== false;
-    el('toggle-clipboard').checked = !!source.autoLoadClipboard;
-    el('toggle-login').checked = !!source.openAtLogin;
-    state.themePref = ['system', 'light', 'dark'].includes(source.theme) ? source.theme : 'system';
-    renderThemeGroup();
-    updateAdvancedSummary();
-    state.pendingHotkey = null;
-    state.hotkeyCheck = null;
-    renderHotkeyButton();
-    renderHotkeyStatus();
-  }
-
-  function renderThemeGroup() {
-    for (const btn of el('theme-group').querySelectorAll('.seg-btn')) {
-      const active = btn.dataset.theme === state.themePref;
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-    }
-  }
-
-  function resolveTheme(pref) {
-    if (pref === 'dark' || pref === 'light') return pref;
-    return state.systemTheme === 'dark' ? 'dark' : 'light';
-  }
-
-  function applyResolvedTheme(theme) {
-    document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light';
-  }
-
-  function onTheme(payload) {
-    if (!payload) return;
-    if (payload.systemTheme === 'dark' || payload.systemTheme === 'light') {
-      state.systemTheme = payload.systemTheme;
-    }
-    if (!state.settingsOpen && (payload.theme === 'dark' || payload.theme === 'light')) {
-      applyResolvedTheme(payload.theme);
-    } else if (state.settingsOpen) {
-      applyResolvedTheme(resolveTheme(state.themePref));
-    }
-  }
-
-  async function saveSettings() {
-    if (state.saving) return;
-    if (state.hotkeyCapturing) stopHotkeyCapture();
-
-    const payload = {
-      baseUrl: el('base-url').value.trim() || DEFAULT_BASE_URL,
-      apiKey: el('api-key').value.trim(),
-      model: el('model').value.trim() || DEFAULT_MODEL,
-      hotkey: state.pendingHotkey || (state.settings && state.settings.hotkey) || 'Alt+P',
-      theme: state.themePref || 'system',
-      openAtLogin: el('toggle-login').checked,
-      autoLoadClipboard: el('toggle-clipboard').checked,
-      ballVisible: el('toggle-ball').checked
-    };
-
-    el('save-error').textContent = '';
-    if (!payload.apiKey) {
-      el('save-error').textContent = '请填写 API Key';
-      renderFooter();
-      return;
-    }
-    if (state.pendingHotkey && state.hotkeyCheck && !state.hotkeyCheck.ok) {
-      el('save-error').textContent = state.hotkeyCheck.error || '快捷键不可用，请换一个组合';
-      return;
-    }
-
-    state.saving = true;
-    renderFooter();
-
-    let response;
-    try {
-      response = await pm.saveSettings(payload);
-    } catch (error) {
-      response = { ok: false, error: (error && error.message) || '保存失败' };
-    }
-
-    state.saving = false;
-    renderFooter();
-
-    if (!response || response.ok === false) {
-      el('save-error').textContent = (response && response.error) || '保存失败';
-      el('save-error').title = el('save-error').textContent;
-      return;
-    }
-
-    state.settings = response.settings;
-    if (state.meta) state.meta.hotkeyOk = true;
-    applySettingsToForm(state.settings);
-    setStatus('');
-    closeSettings();
-  }
-
-  async function testConnection() {
-    if (state.testing) return;
-
-    const payload = {
-      baseUrl: el('base-url').value.trim() || DEFAULT_BASE_URL,
-      apiKey: el('api-key').value.trim(),
-      model: el('model').value.trim() || DEFAULT_MODEL
-    };
-    if (!payload.apiKey) {
-      setTestStatus('请先填 API Key', 'error');
-      return;
-    }
-
-    state.testing = true;
-    el('btn-test').disabled = true;
-    setTestStatus('连接中…');
-
-    let response;
-    try {
-      response = await pm.testConnection(payload);
-    } catch (error) {
-      response = { ok: false, error: (error && error.message) || '连接失败' };
-    }
-
-    state.testing = false;
-    el('btn-test').disabled = false;
-
-    if (response && response.ok) {
-      setTestStatus('连接成功', 'ok');
-    } else {
-      setTestStatus((response && response.error) || '连接失败', 'error');
-    }
-  }
-
-  function setTestStatus(text, kind) {
-    const node = el('test-status');
-    node.textContent = text || '';
-    node.className = 'test-status' + (kind ? ` is-${kind}` : '');
-    node.title = kind === 'error' ? (text || '') : '';
-  }
-
-  function onBallVisibility(payload) {
-    if (!payload || !state.settings) return;
-    state.settings.ballVisible = !!payload.visible;
-    if (state.settingsOpen) el('toggle-ball').checked = !!payload.visible;
-  }
-
   function onNav(payload) {
-    if (payload && payload.view === 'settings') openSettings();
-  }
-
-  /* ---------- 快捷键录制 ---------- */
-
-  function renderHotkeyButton() {
-    const value = state.pendingHotkey || (state.settings && state.settings.hotkey) || 'Alt+P';
-    el('hotkey-btn').textContent = prettifyAccelerator(value);
-    el('hotkey-btn').title = '点击录制两键或三键快捷键';
-  }
-
-  function renderHotkeyStatus() {
-    const node = el('hotkey-status');
-    node.classList.remove('is-ok');
-    if (state.hotkeyCheck) {
-      if (state.hotkeyCheck.ok) {
-        node.textContent = state.hotkeyCheck.status || '可用';
-        node.classList.add('is-ok');
-        node.classList.remove('is-hidden');
-      } else {
-        node.textContent = state.hotkeyCheck.error || '快捷键冲突，请换一个组合';
-        node.classList.remove('is-hidden');
+    if (payload && payload.view === 'settings') {
+      openSettings();
+      if (payload.focusUpdate) {
+        requestAnimationFrame(() => {
+          el('update-section')?.scrollIntoView({ block: 'nearest' });
+        });
       }
-    } else if (state.meta && state.meta.hotkeyOk === false) {
-      node.textContent = '当前快捷键被占用，请换一个组合';
-      node.classList.remove('is-hidden');
-    } else {
-      node.textContent = '';
-      node.classList.add('is-hidden');
     }
-    if (state.settingsOpen) syncHeight();
-  }
-
-  async function verifyPendingHotkey(combo) {
-    state.hotkeyCheck = null;
-    renderHotkeyStatus();
-    let result;
-    try {
-      result = await pm.checkHotkey(combo);
-    } catch (error) {
-      result = { ok: false, error: '快捷键检测失败' };
-    }
-    if (state.pendingHotkey !== combo) return;
-    state.hotkeyCheck = result;
-    renderHotkeyStatus();
-  }
-
-  function startHotkeyCapture() {
-    if (state.hotkeyCapturing) {
-      stopHotkeyCapture();
-      return;
-    }
-    state.hotkeyCapturing = true;
-    el('hotkey-btn').classList.add('is-capturing');
-    el('hotkey-btn').textContent = '按下组合键…';
-    window.addEventListener('keydown', captureHotkey, true);
-  }
-
-  function stopHotkeyCapture() {
-    state.hotkeyCapturing = false;
-    el('hotkey-btn').classList.remove('is-capturing');
-    window.removeEventListener('keydown', captureHotkey, true);
-    renderHotkeyButton();
-  }
-
-  function captureHotkey(event) {
-    event.preventDefault();
-    event.stopPropagation();
-
-    if (event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
-      stopHotkeyCapture();
-      return;
-    }
-
-    const modifiers = [];
-    if (event.ctrlKey) modifiers.push('Control');
-    if (event.altKey) modifiers.push('Alt');
-    if (event.shiftKey) modifiers.push('Shift');
-    if (event.metaKey) modifiers.push('Meta');
-
-    const key = keyFromEvent(event);
-    if (!key) return;
-    if (!modifiers.length) {
-      el('hotkey-btn').textContent = '需要修饰键';
-      return;
-    }
-
-    const combo = modifiers.concat(key).join('+');
-    state.pendingHotkey = combo;
-    stopHotkeyCapture();
-    verifyPendingHotkey(combo);
-  }
-
-  function keyFromEvent(event) {
-    const code = event.code || '';
-    if (/^Key[A-Z]$/.test(code)) return code.slice(3);
-    if (/^Digit\d$/.test(code)) return code.slice(5);
-    if (/^F([1-9]|1[0-2])$/.test(code)) return code;
-
-    const named = {
-      Space: 'Space',
-      Enter: 'Enter',
-      Tab: 'Tab',
-      Backspace: 'Backspace',
-      Delete: 'Delete',
-      Home: 'Home',
-      End: 'End',
-      PageUp: 'PageUp',
-      PageDown: 'PageDown',
-      Insert: 'Insert',
-      ArrowUp: 'Up',
-      ArrowDown: 'Down',
-      ArrowLeft: 'Left',
-      ArrowRight: 'Right'
-    };
-    return named[code] || null;
-  }
-
-  function prettifyAccelerator(value) {
-    if (!value) return '未设置';
-    const labels = { Control: 'Ctrl', CommandOrControl: 'Ctrl', Meta: 'Win', Alt: 'Alt', Shift: 'Shift' };
-    return String(value)
-      .split('+')
-      .map((part) => labels[part] || part)
-      .join('+');
   }
 
   function isConfigured(settings) {
-    return !!(settings && settings.baseUrl && settings.apiKey && settings.model);
+    return !!(settings && settings.baseUrl && (settings.hasApiKey || settings.apiKey) && settings.model);
   }
 
   function defaultSettings() {
     return {
       baseUrl: DEFAULT_BASE_URL,
       apiKey: '',
+      mode: 'fast',
       model: DEFAULT_MODEL,
       hotkey: 'Alt+P',
       theme: 'system',
@@ -1872,121 +1518,4 @@
     };
   }
 
-  /* ---------- 浏览器预览用的模拟实现 ---------- */
-
-  function createMockBridge() {
-    console.warn('PromptMaster: 未检测到 Electron 桥接，使用浏览器模拟接口');
-
-    const listeners = new Map();
-    const emit = (channel, payload) => {
-      for (const listener of listeners.get(channel) || []) listener(payload);
-    };
-    const subscribe = (channel) => (callback) => {
-      const list = listeners.get(channel) || [];
-      list.push(callback);
-      listeners.set(channel, list);
-    };
-
-    const defaults = {
-      ...defaultSettings(),
-      baseUrl: 'https://api.example.com/v1',
-      apiKey: 'sk-demo-key',
-      model: 'demo-model'
-    };
-    let saved = { ...defaults, ...readMockSettings() };
-    let timer = null;
-    let activeToken = null;
-    const demo = '请帮我定位并修复下面这个报错，使程序能够正常运行。\n\n---SUGGESTIONS---\n- 报错信息或复现步骤能否一并提供？\n- 期望的运行结果是什么？\n';
-    const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-    const bridge = {
-      meta: async () => ({ hotkeyOk: true, resolvedTheme: 'light', systemTheme: 'light' }),
-      loadLibrary: async () => [],
-      loadSettings: async () => ({ ...saved }),
-      saveSettings: async (payload) => {
-        saved = { ...saved, ...(payload || {}) };
-        window.localStorage.setItem('pm.mock.settings', JSON.stringify(saved));
-        return { ok: true, settings: { ...saved } };
-      },
-      checkHotkey: async () => ({ ok: true, status: '可用' }),
-      testConnection: async (payload) => {
-        await delay(450);
-        if (!payload || !payload.baseUrl || !payload.apiKey || !payload.model) {
-          return { ok: false, error: '请先填写地址、Key 和模型' };
-        }
-        if (/bad/i.test(payload.model)) return { ok: false, error: '模型不存在（模拟错误）' };
-        return { ok: true, reply: 'ok' };
-      },
-      optimize: async (draft, token) => {
-        clearInterval(timer);
-        activeToken = token;
-        if (!String(draft || '').trim()) return { ok: false, error: '草稿是空的' };
-        if (String(draft).includes('::error')) {
-          setTimeout(() => emit('opt:error', { token, message: '模拟错误：接口请求失败（HTTP 401）：invalid api key' }), 500);
-          return { ok: true };
-        }
-        const chunks = demo.match(/[\s\S]{1,7}/g) || [];
-        let index = 0;
-        timer = setInterval(() => {
-          if (index >= chunks.length) {
-            clearInterval(timer);
-            emit('opt:done', { token, text: demo });
-            return;
-          }
-          if (token === activeToken) emit('opt:delta', { token, text: chunks[index] });
-          index += 1;
-        }, 30);
-        return { ok: true };
-      },
-      abort: async () => {
-        clearInterval(timer);
-        emit('opt:aborted', { token: activeToken });
-      },
-      copyAndCollapse: async (text) => {
-        await navigator.clipboard.writeText(text).catch(() => {});
-        return { ok: true };
-      },
-      collapse: async () => emit('app:collapsing'),
-      autoCollapse: async () => emit('app:collapsing'),
-      expand: async () => emit('app:mode', { mode: 'panel' }),
-      toBar: async () => emit('app:mode', { mode: 'bar' }),
-      setHeight: async () => {},
-      reportUi: async () => {},
-      panelDragStart: async () => {},
-      panelDragEnd: async () => {},
-      panelResizeStart: async () => {},
-      panelResizeEnd: async () => {},
-      ballDragStart: async () => {},
-      ballDragEnd: async () => {},
-      ballMenu: async () => {},
-      onSummon: subscribe('app:summon'),
-      onNav: subscribe('app:nav'),
-      onMode: subscribe('app:mode'),
-      onCollapsing: subscribe('app:collapsing'),
-      onSettled: subscribe('app:settled'),
-      onBallPop: subscribe('ball:pop'),
-      onDelta: subscribe('opt:delta'),
-      onDone: subscribe('opt:done'),
-      onError: subscribe('opt:error'),
-      onAborted: subscribe('opt:aborted'),
-      onBallVisibility: subscribe('app:ball-visibility'),
-      onTheme: subscribe('app:theme')
-    };
-
-    window.__pmMock = {
-      summon: (clipboardText = '') => emit('app:summon', { clipboardText }),
-      settings: () => emit('app:nav', { view: 'settings' }),
-      mode: (mode) => emit('app:mode', { mode })
-    };
-
-    return bridge;
-  }
-
-  function readMockSettings() {
-    try {
-      return JSON.parse(window.localStorage.getItem('pm.mock.settings') || '{}');
-    } catch (error) {
-      return {};
-    }
-  }
 })();

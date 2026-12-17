@@ -4,7 +4,7 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const { optimizeDraft, testConnection } = require('../src/main/api');
 
-const PORT = 4199;
+let PORT;
 const FULL = '请帮我定位并修复下面这个报错。\n---SUGGESTIONS---\n- 报错信息能否提供？\n';
 
 let attempts = 0;
@@ -74,7 +74,8 @@ function settingsFor(route) {
 }
 
 async function main() {
-  await new Promise((resolve) => server.listen(PORT, '127.0.0.1', resolve));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  PORT = server.address().port;
 
   const deltas = [];
   const full = await optimizeDraft({

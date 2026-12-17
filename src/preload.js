@@ -10,8 +10,10 @@ function subscribe(channel) {
   };
 }
 
-contextBridge.exposeInMainWorld('pm', {
+const bridge = {
   meta: () => ipcRenderer.invoke('app:meta'),
+  personal: (action) => ipcRenderer.invoke('library:personal', action),
+  readForSummon: (token) => ipcRenderer.invoke('clipboard:load', token),
   loadLibrary: () => ipcRenderer.invoke('library:load'),
   loadSettings: () => ipcRenderer.invoke('settings:load'),
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
@@ -33,6 +35,11 @@ contextBridge.exposeInMainWorld('pm', {
   ballDragStart: () => ipcRenderer.invoke('ball:drag-start'),
   ballDragEnd: (activate) => ipcRenderer.invoke('ball:drag-end', activate),
   ballMenu: () => ipcRenderer.invoke('ball:menu'),
+  getUpdateState: () => ipcRenderer.invoke('update:state'),
+  checkUpdate: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  openReleasePage: () => ipcRenderer.invoke('update:open-release'),
+  revealUpdate: () => ipcRenderer.invoke('update:reveal'),
   onSummon: subscribe('app:summon'),
   onNav: subscribe('app:nav'),
   onMode: subscribe('app:mode'),
@@ -44,5 +51,11 @@ contextBridge.exposeInMainWorld('pm', {
   onError: subscribe('opt:error'),
   onAborted: subscribe('opt:aborted'),
   onBallVisibility: subscribe('app:ball-visibility'),
-  onTheme: subscribe('app:theme')
-});
+  onTheme: subscribe('app:theme'),
+  onUpdate: subscribe('update:changed')
+};
+
+const ball = process.argv.includes('--pm-ball');
+const common = new Set(['meta', 'onTheme']);
+contextBridge.exposeInMainWorld('pm', Object.fromEntries(Object.entries(bridge)
+  .filter(([key]) => common.has(key) || ball === (key.startsWith('ball') || key === 'onBallPop'))));

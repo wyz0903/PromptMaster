@@ -5,6 +5,9 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'none'">
   <title>PromptMaster</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="popovers.css">
+  <link rel="stylesheet" href="preferences.css">
+  <link rel="stylesheet" href="features.css">
 </head>
 <body>
   <div class="resize-handle resize-w" data-edge="left" aria-hidden="true"></div>
@@ -19,7 +22,7 @@
     </svg>
     <span id="view-label" class="view-label">草稿</span>
 
-    <textarea id="draft" class="editor draft" rows="1" spellcheck="false" placeholder="写点什么" aria-label="草稿"></textarea>
+    <textarea id="draft" class="editor draft" rows="1" spellcheck="false" placeholder="写草稿，/ 查词" aria-label="草稿"></textarea>
     <span id="result-rule" class="result-rule" aria-hidden="true"></span>
     <textarea id="result" class="editor result" spellcheck="false" readonly aria-label="整理结果"></textarea>
 
@@ -56,6 +59,19 @@
           <span class="field-label">API Key</span>
           <input id="api-key" class="input" type="password" spellcheck="false" autocomplete="off" placeholder="sk-…">
         </label>
+        <div class="key-options">
+          <label title="仅在本次运行期间保留新密钥，保存时移除原有持久密钥"><input type="checkbox" id="session-key"> 仅本次</label>
+          <span id="key-state"></span>
+          <button id="clear-key" class="text-btn" type="button">清除密钥</button>
+        </div>
+        <div class="field-row" id="mode-row">
+          <span class="field-label">整理模式</span>
+          <div id="mode-group" class="segmented">
+            <button class="seg-btn" type="button" data-mode="fast">快速</button>
+            <button class="seg-btn" type="button" data-mode="deep">深度</button>
+          </div>
+          <span id="mode-note" class="field-note"></span>
+        </div>
         <div class="field-row">
           <span class="field-label">快捷键</span>
           <button id="hotkey-btn" class="hotkey-button" type="button" title="点击录制两键或三键快捷键">Alt+P</button>
@@ -103,6 +119,25 @@
             </label>
           </div>
         </div>
+        <div class="update-section" id="update-section">
+          <div class="update-row">
+            <span class="field-label">版本</span>
+            <span id="app-version" class="version-tag">v0.9.1</span>
+            <span id="update-status" class="update-status" role="status"></span>
+            <button id="btn-check-update" class="text-btn update-check-btn" type="button">检查更新</button>
+          </div>
+          <div id="update-card" class="update-card is-hidden">
+            <div class="update-card-head">
+              <strong id="update-title" class="update-title"></strong>
+              <span id="update-meta" class="update-meta"></span>
+            </div>
+            <div id="update-notes" class="update-notes is-hidden"></div>
+            <div class="update-actions">
+              <button id="btn-download-update" class="btn-ink btn-mini" type="button">下载更新包</button>
+              <button id="btn-open-release" class="text-btn" type="button">查看发布页</button>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="settings-foot">
         <button id="btn-test" class="text-btn" type="button">测试连接</button>
@@ -112,12 +147,50 @@
     </section>
 
     <div id="library-popover" class="popover library-popover is-hidden" role="dialog" aria-label="专业词库">
-      <div class="library-top">
-        <div id="library-domains" class="library-domains" role="tablist"></div>
-        <input id="library-search" class="input library-search" type="text" spellcheck="false" autocomplete="off" placeholder="搜词条…">
+      <div id="library-browse">
+        <div class="library-top">
+          <input id="library-search" class="input library-search" type="search" spellcheck="false" autocomplete="off" placeholder="搜全部词条、缩写或用途" aria-label="搜索全部词条">
+          <button class="text-btn" id="lib-create" type="button">＋ 自定义</button>
+        </div>
+        <div id="library-domains" class="library-domains" aria-label="词库分区"></div>
+        <div id="library-groups" class="library-groups"></div>
+        <div id="library-items" class="library-items"></div>
+        <div class="lib-preview">
+          <div class="lib-caption">
+            <strong id="lib-title"></strong>
+            <button type="button" class="text-btn" id="lib-edit">编辑</button>
+            <button type="button" class="text-btn" id="lib-favorite">☆ 收藏</button>
+          </div>
+          <div id="lib-content" tabindex="0"></div>
+        </div>
+        <div class="lib-actions">
+          <button type="button" class="text-btn" id="lib-reset">清空选择</button>
+          <span id="lib-info" role="status"></span>
+          <button type="button" id="lib-apply" class="btn-ink">加入草稿</button>
+        </div>
       </div>
-      <div id="library-groups" class="library-groups"></div>
-      <div id="library-items" class="library-items"></div>
+      <form id="library-form" class="is-hidden">
+        <strong id="lib-form-title">自定义词条</strong>
+        <input id="lib-label" class="input" required maxlength="32" placeholder="词条名称" aria-label="词条名称">
+        <textarea id="lib-insert" class="input" required maxlength="1500" placeholder="插入草稿的完整内容" aria-label="插入内容"></textarea>
+        <span id="lib-error" role="alert"></span>
+        <div class="lib-actions">
+          <button type="button" id="lib-delete" class="text-btn">删除</button>
+          <button type="button" id="lib-cancel" class="text-btn">取消</button>
+          <button type="submit" id="lib-save" class="btn-ink">保存词条</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="comparison" class="popover is-hidden" role="dialog" aria-label="整理前后对比">
+      <div class="lib-caption"><strong>与本次原稿对比</strong><del>删去</del><ins>新增</ins><button type="button" class="text-btn" id="close-diff">关闭</button></div>
+      <div id="changes" tabindex="0"></div>
+    </div>
+    <div id="choose-base" class="popover is-hidden" role="dialog" aria-label="选择重整依据">
+      草稿和结果都改过，请选择重整依据
+      <div class="lib-actions"><button type="button" id="cancel-base" class="text-btn">取消</button>
+      <button type="button" id="from-draft" class="text-btn">用新草稿</button>
+      <button type="button" id="from-result" class="btn-ink">用手改结果</button></div>
     </div>
 
     <div id="slash-menu" class="popover slash-menu is-hidden" role="listbox" aria-label="词条速查"></div>
@@ -148,6 +221,9 @@
         </button>
       </div>
       <div class="foot-actions">
+        <button id="btn-retry" class="text-btn is-hidden" type="button">重试</button>
+        <button id="btn-undo" class="text-btn is-hidden" type="button" title="恢复上次整理前的内容">撤销</button>
+        <button id="btn-diff" class="text-btn is-hidden" type="button">对比</button>
         <button id="btn-view" class="text-btn is-hidden" type="button"></button>
         <button id="btn-stop" class="text-btn is-hidden" type="button">停止</button>
       </div>
@@ -156,6 +232,10 @@
     <span id="measure" class="measure" aria-hidden="true"></span>
     <div id="editor-mirror" class="editor-mirror" aria-hidden="true"></div>
   </div>
+  <script src="text.js"></script>
+  <script src="library-ui.js"></script>
+  <script src="preview.js"></script>
+  <script src="preferences.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

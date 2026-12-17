@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const fs = require('node:fs');
+const { pathToFileURL } = require('node:url');
 const {
   app,
   BrowserWindow,
@@ -11,12 +11,22 @@ const {
   nativeTheme,
   globalShortcut,
   ipcMain,
-  clipboard,
-  screen
+  clipboard: systemClipboard,
+  screen,
+  shell
 } = require('electron');
 
 const settingsStore = require('./settings');
-const { optimizeDraft, testConnection, settingsReady } = require('./api');
+const { testConnection } = require('./api');
+const { createCollection } = require('./collection');
+const { endpoint, publicSettings } = settingsStore;
+const { applyLogin } = require('./login');
+const { registerHotkey, validateHotkeyCombo, checkHotkeyAvailability } = require('./hotkeys').createHotkeys(togglePanel);
+const registerRequests = require('./requests');
+const { RELEASES_PAGE_URL, isAllowedGithubUrl, checkForUpdates, downloadUpdate } = require('./updater');
+const APP_VERSION = require('../../package.json').version;
+const testing = !app.isPackaged && process.env.PM_SMOKE && process.env.PM_USER_DATA;
+let clipboard = systemClipboard;
 const { getLibrary } = require('../library');
 
 const PROJECT_ROOT = path.join(__dirname, '..', '..');
@@ -28,7 +38,7 @@ const MAX_WINDOW_WIDTH = 960;
 const BAR_WINDOW_HEIGHT = 68;
 const DEFAULT_PANEL_HEIGHT = 298;
 const MIN_PANEL_HEIGHT = 100;
-const MAX_PANEL_HEIGHT = 420;
+const MAX_PANEL_HEIGHT = 506;
 const BALL_WIDTH = 68;
 const BALL_HEIGHT = 68;
 
@@ -36,7 +46,7 @@ let panelWin = null;
 let ballWin = null;
 let tray = null;
 let quitting = false;
-let active = null;
+let loginWarning = '';
 let hotkeyOk = true;
 let currentHotkey = 'Alt+P';
 let themePref = 'system';
@@ -61,6 +71,24 @@ let panelResize = null;
 let panelResizeTimer = null;
 let ballDrag = null;
 let ballDragTimer = null;
+let silentUpdateTimer = null;
+let updateCheckPromise = null;
+let updateDownloadController = null;
+let updateState = {
+  status: 'idle',
+  currentVersion: APP_VERSION,
+  latestVersion: null,
+  hasUpdate: false,
+  releaseUrl: RELEASES_PAGE_URL,
+  publishedAt: '',
+  notes: '',
+  asset: null,
+  checksumAsset: null,
+  progress: null,
+  downloadedPath: '',
+  verified: false,
+  error: ''
+};
 
 app.setName('PromptMaster');
 if (process.platform === 'win32') app.setAppUserModelId('io.promptmaster.app');
@@ -103,11 +131,27 @@ async function bootstrap() {
   if (!hotkeyOk) {
     console.warn('[PromptMaster] 全局快捷键注册失败：', settings.hotkey);
   }
-  applyOpenAtLogin(!!settings.openAtLogin);
+  if (settings.openAtLogin) {
+    try { applyLogin(app, true); } catch (e) { loginWarning = e.message; }
+  }
   nativeTheme.on('updated', broadcastTheme);
 
   updateTrayMenu();
-  setupSmokeTest();
+  if (!testing) {
+    silentUpdateTimer = setTimeout(() => {
+      silentUpdateTimer = null;
+      runUpdateCheck({ silent: true });
+    }, 6000);
+  }
+  if (testing) {
+    app.emit('pm:test', {
+      panelWin, ballWin, showPanel, collapsePanel, setBallVisible, checkHotkeyAvailability,
+      setClipboard(mock) { clipboard = mock; },
+      get ballVisible() { return ballVisible; },
+      setWidth(w) { windowWidth = w; },
+      getHeight: () => currentPanelHeight
+    });
+  }
 
   app.on('before-quit', () => {
     quitting = true;
@@ -124,6 +168,12 @@ async function bootstrap() {
     clearInterval(ballDragTimer);
     ballDragTimer = null;
     ballDrag = null;
+    clearTimeout(silentUpdateTimer);
+    silentUpdateTimer = null;
+    if (updateDownloadController) {
+      updateDownloadController.abort();
+      updateDownloadController = null;
+    }
   });
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
@@ -163,6 +213,7 @@ function createPanelWindow() {
     alwaysOnTop: true,
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
+      additionalArguments: ['--pm-panel'],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -235,6 +286,7 @@ function createBallWindow() {
     backgroundColor: '#00000000',
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
+      additionalArguments: ['--pm-ball'],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -313,7 +365,7 @@ function showPanel(options = {}) {
   if (panelWin.isVisible() && panelState !== 'collapsing') {
     if (options.settings) {
       if (mode !== panelMode) switchPanelMode(mode);
-      sendNavSettings();
+      sendNavSettings(!!options.focusUpdate);
     }
     panelWin.focus();
     return;
@@ -345,14 +397,8 @@ function showPanel(options = {}) {
     cursorInside: isCursorInSheet(target)
   });
 
-  if (options.settings) sendNavSettings();
-  if (options.summon) {
-    clipboard.readText().catch(() => '').then((clipboardText) => {
-      if (panelWin && !panelWin.isDestroyed() && panelWin.isVisible() && panelState !== 'collapsing') {
-        panelWin.webContents.send('app:summon', { clipboardText });
-      }
-    });
-  }
+  if (options.settings) sendNavSettings(!!options.focusUpdate);
+  if (options.summon) panelWin.webContents.send('app:summon', { token });
 
   panelWin.show();
   pinOnTop(panelWin);
@@ -369,9 +415,9 @@ function showPanel(options = {}) {
   }, 190);
 }
 
-function sendNavSettings() {
+function sendNavSettings(focusUpdate = false) {
   if (panelWin && !panelWin.isDestroyed()) {
-    panelWin.webContents.send('app:nav', { view: 'settings' });
+    panelWin.webContents.send('app:nav', { view: 'settings', focusUpdate: !!focusUpdate });
   }
 }
 
@@ -824,6 +870,166 @@ async function finishBallDrag({ clicked }) {
   }
 }
 
+/* ---------- 更新检查与下载 ---------- */
+
+function publicUpdateState() {
+  return {
+    status: updateState.status,
+    currentVersion: updateState.currentVersion,
+    latestVersion: updateState.latestVersion,
+    hasUpdate: updateState.hasUpdate,
+    releaseUrl: updateState.releaseUrl,
+    publishedAt: updateState.publishedAt,
+    notes: updateState.notes,
+    asset: updateState.asset ? { name: updateState.asset.name, size: updateState.asset.size } : null,
+    hasChecksum: !!updateState.checksumAsset,
+    progress: updateState.progress ? { ...updateState.progress } : null,
+    downloadedPath: updateState.downloadedPath,
+    verified: updateState.verified,
+    error: updateState.error
+  };
+}
+
+function setUpdateState(patch) {
+  updateState = { ...updateState, ...patch };
+  updateTrayMenu();
+  if (panelWin && !panelWin.isDestroyed()) {
+    panelWin.webContents.send('update:changed', publicUpdateState());
+  }
+}
+
+async function runUpdateCheck({ silent = false } = {}) {
+  if (updateState.status === 'downloading') return publicUpdateState();
+  if (updateCheckPromise) {
+    if (!silent && updateState.status !== 'checking') {
+      setUpdateState({ status: 'checking', error: '' });
+    }
+    return updateCheckPromise;
+  }
+
+  if (!silent) {
+    setUpdateState({ status: 'checking', error: '' });
+  }
+
+  updateCheckPromise = (async () => {
+    const result = await checkForUpdates({ currentVersion: APP_VERSION });
+    if (result.ok) {
+      if (result.hasUpdate) {
+        setUpdateState({
+          status: 'available',
+          latestVersion: result.latestVersion,
+          hasUpdate: true,
+          releaseUrl: result.releaseUrl,
+          publishedAt: result.publishedAt,
+          notes: result.notes,
+          asset: result.asset,
+          checksumAsset: result.checksumAsset,
+          progress: null,
+          downloadedPath: '',
+          verified: false,
+          error: ''
+        });
+      } else if (!silent) {
+        setUpdateState({
+          status: 'latest',
+          latestVersion: result.latestVersion,
+          hasUpdate: false,
+          releaseUrl: result.releaseUrl,
+          publishedAt: result.publishedAt,
+          notes: '',
+          asset: null,
+          checksumAsset: null,
+          progress: null,
+          downloadedPath: '',
+          verified: false,
+          error: ''
+        });
+      }
+    } else if (!silent) {
+      setUpdateState({
+        status: 'error',
+        error: result.error || '检查更新失败'
+      });
+    }
+    return publicUpdateState();
+  })().finally(() => {
+    updateCheckPromise = null;
+  });
+
+  return updateCheckPromise;
+}
+
+async function runUpdateDownload() {
+  if (updateState.status === 'downloading') return publicUpdateState();
+  if (updateState.status === 'downloaded' && updateState.downloadedPath) {
+    shell.showItemInFolder(updateState.downloadedPath);
+    return publicUpdateState();
+  }
+  if (!updateState.asset) {
+    setUpdateState({ error: '当前版本暂无可下载安装包，请前往发布页查看' });
+    return publicUpdateState();
+  }
+
+  const controller = new AbortController();
+  updateDownloadController = controller;
+  setUpdateState({
+    status: 'downloading',
+    error: '',
+    progress: { received: 0, total: updateState.asset.size || 0, percent: 0, phase: 'downloading' }
+  });
+
+  try {
+    const result = await downloadUpdate({
+      asset: updateState.asset,
+      checksumAsset: updateState.checksumAsset,
+      currentVersion: APP_VERSION,
+      downloadDir: app.getPath('downloads'),
+      signal: controller.signal,
+      onProgress: (progress) => {
+        if (updateDownloadController === controller) {
+          setUpdateState({ status: 'downloading', progress });
+        }
+      }
+    });
+
+    if (result.ok) {
+      setUpdateState({
+        status: 'downloaded',
+        downloadedPath: result.filePath,
+        verified: !!result.verified,
+        progress: { received: result.size, total: result.size, percent: 100, phase: 'done' },
+        error: ''
+      });
+      shell.showItemInFolder(result.filePath);
+    } else {
+      setUpdateState({
+        status: 'available',
+        progress: null,
+        error: result.error || '下载失败'
+      });
+    }
+  } finally {
+    if (updateDownloadController === controller) {
+      updateDownloadController = null;
+    }
+  }
+
+  return publicUpdateState();
+}
+
+function openSettingsAndCheckUpdate() {
+  showPanel({ settings: true, focusUpdate: true });
+  if (updateState.status !== 'checking' && updateState.status !== 'downloading' && !updateState.hasUpdate) {
+    runUpdateCheck({ silent: false });
+  }
+}
+
+function updateMenuLabel() {
+  return updateState.hasUpdate && updateState.latestVersion
+    ? `检查更新（发现 v${updateState.latestVersion}）`
+    : '检查更新';
+}
+
 /* ---------- 托盘与悬浮球显示 ---------- */
 
 function createTray() {
@@ -837,6 +1043,7 @@ function updateTrayMenu() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开', click: () => showPanel({ summon: true }) },
     { label: '设置', click: () => showPanel({ settings: true }) },
+    { label: updateMenuLabel(), click: () => openSettingsAndCheckUpdate() },
     { type: 'separator' },
     {
       label: ballVisible ? '隐藏悬浮球' : '显示悬浮球',
@@ -890,100 +1097,57 @@ function broadcastTheme() {
   }
 }
 
-function applyOpenAtLogin(enabled) {
-  if (process.env.PM_SMOKE) return;
-  try {
-    app.setLoginItemSettings({ openAtLogin: !!enabled });
-  } catch (error) {
-    console.error('[PromptMaster] 设置开机自启失败：', error);
-  }
-}
-
-/* ---------- 快捷键 ---------- */
-
-const COMMON_CTRL_KEYS = new Set([
-  'C', 'V', 'X', 'A', 'Z', 'Y', 'S', 'W', 'F', 'P', 'N', 'T', 'R', 'O',
-  'Tab', 'Backspace', 'Delete', 'Enter', 'Space'
-]);
-const COMMON_ALT_KEYS = new Set(['F4', 'Tab', 'Space']);
-
-function validateHotkeyCombo(accelerator) {
-  const raw = String(accelerator || '').trim();
-  if (!raw) return { ok: false, error: '快捷键不能为空' };
-
-  const parts = raw.split('+').filter(Boolean);
-  if (parts.length < 2) return { ok: false, error: '至少需要一个修饰键加一个主键' };
-
-  const key = parts[parts.length - 1];
-  const mods = parts.slice(0, -1);
-
-  if (mods.includes('Meta')) {
-    return { ok: false, error: 'Win 键组合通常被系统保留，建议改用 Alt+字母' };
-  }
-  if (mods.length === 1 && mods[0] === 'Shift') {
-    return { ok: false, error: '不能仅用 Shift 搭配按键，会影响正常打字' };
-  }
-  if (mods.length === 1 && mods[0] === 'Control' && COMMON_CTRL_KEYS.has(key)) {
-    return { ok: false, error: '会拦截系统常用快捷键，建议改用 Alt+字母' };
-  }
-  if (mods.length === 1 && mods[0] === 'Alt' && COMMON_ALT_KEYS.has(key)) {
-    return { ok: false, error: '与 Windows 系统快捷键冲突，请换一个组合' };
-  }
-  return { ok: true, keyCount: parts.length };
-}
-
-function checkHotkeyAvailability(accelerator) {
-  const valid = validateHotkeyCombo(accelerator);
-  if (!valid.ok) return valid;
-
-  if (accelerator === currentHotkey && hotkeyOk) {
-    return { ok: true, status: '当前正在使用' };
-  }
-
-  try {
-    const ok = globalShortcut.register(accelerator, () => {});
-    if (!ok) return { ok: false, error: '已被其他程序占用，请换一个组合' };
-    globalShortcut.unregister(accelerator);
-    return { ok: true, status: valid.keyCount === 2 ? '可用（两键快捷）' : '可用' };
-  } catch (error) {
-    return { ok: false, error: '快捷键格式不受支持' };
-  }
-}
-
-function registerHotkey(accelerator) {
-  globalShortcut.unregisterAll();
-  if (!accelerator) {
-    currentHotkey = '';
-    return false;
-  }
-  try {
-    const ok = globalShortcut.register(accelerator, () => togglePanel());
-    if (ok) currentHotkey = accelerator;
-    return ok;
-  } catch (error) {
-    console.error('[PromptMaster] 注册快捷键出错：', error);
-    return false;
-  }
-}
-
 /* ---------- IPC ---------- */
 
+function handle(channel, handler) {
+  ipcMain.handle(channel, (event, ...args) => {
+    const ball = channel.startsWith('ball:') || (channel === 'app:meta' && event.sender === ballWin?.webContents);
+    const win = ball ? ballWin : panelWin;
+    const expected = pathToFileURL(path.join(__dirname, '..', 'renderer', ball ? 'ball.html' : 'index.html')).href;
+    if (!win || win.isDestroyed() || event.sender !== win.webContents ||
+        event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== expected) {
+      throw new Error('无效的调用窗口');
+    }
+    return handler(event, ...args);
+  });
+}
+
 function registerIpc() {
-  ipcMain.handle('app:meta', () => ({
+  handle('app:meta', () => ({
     hotkeyOk,
     resolvedTheme: getResolvedTheme(),
-    systemTheme: getSystemTheme()
+    systemTheme: getSystemTheme(),
+    version: APP_VERSION,
+    update: publicUpdateState()
   }));
 
-  ipcMain.handle('hotkey:check', (event, accelerator) => checkHotkeyAvailability(accelerator));
+  handle('update:state', () => publicUpdateState());
+  handle('update:check', () => runUpdateCheck({ silent: false }));
+  handle('update:download', () => runUpdateDownload());
+  handle('update:open-release', async () => {
+    const url = isAllowedGithubUrl(updateState.releaseUrl) ? updateState.releaseUrl : RELEASES_PAGE_URL;
+    await shell.openExternal(url);
+    return { ok: true };
+  });
+  handle('update:reveal', () => {
+    if (!updateState.downloadedPath) return { ok: false };
+    shell.showItemInFolder(updateState.downloadedPath);
+    return { ok: true };
+  });
 
-  ipcMain.handle('library:load', () => getLibrary());
+  handle('hotkey:check', (event, accelerator) => checkHotkeyAvailability(accelerator));
 
-  ipcMain.handle('settings:load', () => settingsStore.load());
+  handle('library:load', () => getLibrary());
 
-  ipcMain.handle('settings:save', async (event, payload) => {
+  const collection = createCollection(path.join(app.getPath('userData'), 'collection.json'));
+  handle('library:personal', (_, action) => collection(action));
+  handle('settings:load', async () => ({ ...publicSettings(await settingsStore.load()), loginWarning }));
+
+  handle('settings:save', async (event, payload) => {
     const previous = await settingsStore.load();
     const next = sanitizeSettings(payload, previous);
+    endpoint(next.baseUrl);
+    if (next.openAtLogin && !app.isPackaged && !testing) return { ok: false, error: '请在正式版启用开机自启' };
 
     if (next.hotkey !== previous.hotkey || !hotkeyOk) {
       const valid = validateHotkeyCombo(next.hotkey);
@@ -995,17 +1159,33 @@ function registerIpc() {
       hotkeyOk = true;
     }
 
-    const saved = await settingsStore.save(next);
+    let saved;
+    const loginChanged = next.openAtLogin !== previous.openAtLogin || loginWarning;
+    try {
+      if (loginChanged) applyLogin(app, next.openAtLogin);
+      saved = await settingsStore.save(next);
+      loginWarning = '';
+    } catch (e) {
+      if (next.hotkey !== previous.hotkey) hotkeyOk = registerHotkey(previous.hotkey);
+      if (loginChanged) {
+        try { applyLogin(app, previous.openAtLogin); } catch (err) { loginWarning = err.message; }
+      }
+      return { ok: false, error: e.message };
+    }
     ballVisible = saved.ballVisible !== false;
     themePref = saved.theme || 'system';
-    applyOpenAtLogin(!!saved.openAtLogin);
     broadcastTheme();
     applyBallVisibility();
-    return { ok: true, settings: saved };
+    return { ok: true, settings: publicSettings(saved) };
   });
 
-  ipcMain.handle('settings:test', async (event, payload) => {
-    const merged = sanitizeSettings(payload, await settingsStore.load());
+  handle('settings:test', async (event, payload) => {
+    const previous = await settingsStore.load();
+    const merged = sanitizeSettings(payload, previous);
+    if (!merged.apiKey && !merged.clearKey) {
+      if (endpoint(merged.baseUrl) !== endpoint(previous.baseUrl)) return { ok: false, error: '更换服务请重新填写密钥' };
+      merged.apiKey = previous.apiKey;
+    }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 45000);
     try {
@@ -1019,69 +1199,16 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('opt:start', async (event, message) => {
-    const token = message && message.token;
-    const draft = message && message.draft;
-    if (!token) return { ok: false, error: '内部错误：缺少请求标识' };
+  registerRequests(handle);
 
-    const settings = await settingsStore.load();
-    const missing = settingsReady(settings);
-    if (missing.length) return { ok: false, error: `请先在设置里填写：${missing.join('、')}` };
-    if (!String(draft || '').trim()) return { ok: false, error: '草稿是空的' };
-
-    active?.controller.abort();
-
-    const controller = new AbortController();
-    let idleTimer = null;
-    let timedOut = false;
-    const armIdle = () => {
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, 120000);
-    };
-    armIdle();
-
-    active = { token, controller };
-    const sender = event.sender;
-    const isCurrent = () => active && active.token === token;
-
-    optimizeDraft({
-      draft,
-      settings,
-      signal: controller.signal,
-      onActivity: armIdle,
-      onDelta: (text) => {
-        if (isCurrent() && !sender.isDestroyed()) sender.send('opt:delta', { token, text });
-      }
-    })
-      .then((full) => {
-        if (isCurrent() && !sender.isDestroyed()) sender.send('opt:done', { token, text: full });
-      })
-      .catch((error) => {
-        if (sender.isDestroyed()) return;
-        if (timedOut) {
-          sender.send('opt:error', { token, message: '等待接口响应超时' });
-        } else if (controller.signal.aborted) {
-          sender.send('opt:aborted', { token });
-        } else {
-          sender.send('opt:error', { token, message: error.message || '整理失败' });
-        }
-      })
-      .finally(() => {
-        clearTimeout(idleTimer);
-        if (isCurrent()) active = null;
-      });
-
-    return { ok: true };
+  handle('clipboard:load', async (_, token) => {
+    const valid = () => token === panelToken && panelWin?.isVisible() && panelState !== 'collapsing';
+    if (!(await settingsStore.load()).autoLoadClipboard || !valid()) return '';
+    const text = await clipboard.readText().catch(() => '');
+    return valid() ? text : '';
   });
 
-  ipcMain.handle('opt:abort', () => {
-    active?.controller.abort();
-  });
-
-  ipcMain.handle('clipboard:writeAndCollapse', async (event, text) => {
+  handle('clipboard:writeAndCollapse', async (event, text) => {
     try {
       await clipboard.writeText(typeof text === 'string' ? text : '');
     } catch (error) {
@@ -1091,30 +1218,30 @@ function registerIpc() {
     return { ok: true };
   });
 
-  ipcMain.handle('panel:collapse', () => {
+  handle('panel:collapse', () => {
     if (Date.now() - openedAt < 220) return;
     collapsePanel();
   });
 
-  ipcMain.handle('panel:auto-collapse', () => {
+  handle('panel:auto-collapse', () => {
     collapsePanel({ auto: true });
   });
 
-  ipcMain.handle('panel:expand', (event, height) => {
+  handle('panel:expand', (event, height) => {
     switchPanelMode('panel', height);
   });
 
-  ipcMain.handle('panel:bar', () => {
+  handle('panel:bar', () => {
     switchPanelMode('bar');
   });
 
-  ipcMain.handle('panel:height', (event, payload) => {
+  handle('panel:height', (event, payload) => {
     const height = payload && payload.height;
     const immediate = !!(payload && payload.immediate);
     applyPanelHeight(height, immediate);
   });
 
-  ipcMain.handle('ui:report', (event, payload) => {
+  handle('ui:report', (event, payload) => {
     preferPanel = !!(payload && payload.preferPanel);
     if (payload && Number.isFinite(payload.panelHeight)) {
       currentPanelHeight = clampPanelHeight(payload.panelHeight);
@@ -1122,35 +1249,36 @@ function registerIpc() {
     return true;
   });
 
-  ipcMain.handle('panel:drag-start', () => {
+  handle('panel:drag-start', () => {
     startPanelDrag();
   });
 
-  ipcMain.handle('panel:drag-end', async () => {
+  handle('panel:drag-end', async () => {
     await finishPanelDrag();
   });
 
-  ipcMain.handle('panel:resize-start', (event, edge) => {
+  handle('panel:resize-start', (event, edge) => {
     startPanelResize(edge);
   });
 
-  ipcMain.handle('panel:resize-end', async () => {
+  handle('panel:resize-end', async () => {
     await finishPanelResize();
   });
 
-  ipcMain.handle('ball:drag-start', () => {
+  handle('ball:drag-start', () => {
     startBallDrag();
   });
 
-  ipcMain.handle('ball:drag-end', async (event, activate) => {
+  handle('ball:drag-end', async (event, activate) => {
     await finishBallDrag({ clicked: activate !== false });
   });
 
-  ipcMain.handle('ball:menu', () => {
+  handle('ball:menu', () => {
     if (!ballWin || ballWin.isDestroyed()) return;
     const menu = Menu.buildFromTemplate([
       { label: '打开', click: () => showPanel({ summon: true }) },
       { label: '设置', click: () => showPanel({ settings: true }) },
+      { label: updateMenuLabel(), click: () => openSettingsAndCheckUpdate() },
       { type: 'separator' },
       { label: '隐藏悬浮球', click: () => setBallVisible(false) },
       { type: 'separator' },
@@ -1166,7 +1294,10 @@ function sanitizeSettings(payload, previous) {
   const flag = (value, fallback) => (typeof value === 'boolean' ? value : fallback);
   return {
     baseUrl: text(source.baseUrl, previous.baseUrl),
-    apiKey: text(source.apiKey, previous.apiKey),
+    apiKey: text(source.apiKey, ''),
+    clearKey: source.clearKey === true,
+    sessionOnly: source.sessionOnly === true,
+    mode: ['fast', 'deep'].includes(source.mode) ? source.mode : previous.mode,
     model: text(source.model, previous.model),
     hotkey: text(source.hotkey, previous.hotkey),
     theme: ['system', 'light', 'dark'].includes(source.theme) ? source.theme : previous.theme,
@@ -1178,309 +1309,4 @@ function sanitizeSettings(payload, previous) {
 
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
-}
-
-/* ---------- 自动化测试 ---------- */
-
-function setupSmokeTest() {
-  const target = process.env.PM_SMOKE;
-  if (!target || !panelWin) return;
-
-  panelWin.webContents.on('console-message', (details) => {
-    const text = details && typeof details.message === 'string' ? details.message : '';
-    if (text) console.log('[renderer]', text);
-  });
-
-  panelWin.webContents.once('did-finish-load', async () => {
-    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const state = (label) => {
-      console.log(
-        `[smoke] ${label}: panel=${!!panelWin && !panelWin.isDestroyed() && panelWin.isVisible()} ball=${
-          !!ballWin && !ballWin.isDestroyed() && ballWin.isVisible()
-        }`
-      );
-    };
-    const clickBall = async () => {
-      if (!ballWin || ballWin.isDestroyed()) return false;
-      ballWin.webContents.sendInputEvent({ type: 'mouseDown', x: 34, y: 34, button: 'left', clickCount: 1 });
-      await wait(55);
-      ballWin.webContents.sendInputEvent({ type: 'mouseUp', x: 34, y: 34, button: 'left', clickCount: 1 });
-      await wait(450);
-      return !!panelWin && panelWin.isVisible();
-    };
-    const clipboardBackup = await clipboard.readText();
-
-    try {
-      await wait(600);
-      console.log('[smoke] hotkey registered (Alt+F9):', globalShortcut.isRegistered('Alt+F9'));
-      console.log('[smoke] hotkey check Ctrl+C:', JSON.stringify(checkHotkeyAvailability('Control+C')));
-      console.log('[smoke] hotkey check Shift+A:', JSON.stringify(checkHotkeyAvailability('Shift+A')));
-      console.log('[smoke] hotkey check Alt+Q:', JSON.stringify(checkHotkeyAvailability('Alt+Q')));
-      await clipboard.writeText('PM-CLIPBOARD-SELF-TEST-中文');
-      console.log('[smoke] clipboard self-test:', JSON.stringify(await clipboard.readText()));
-      state('initial');
-
-      if (process.env.PM_SMOKE_BALL && ballWin && !ballWin.isDestroyed()) {
-        if (ballVisible) {
-          ballWin.showInactive();
-          await wait(200);
-        }
-        if (ballWin.isVisible()) {
-          const ballImage = await ballWin.webContents.capturePage();
-          fs.writeFileSync(path.resolve(process.env.PM_SMOKE_BALL), ballImage.toPNG());
-          console.log('[smoke] ball screenshot saved:', path.resolve(process.env.PM_SMOKE_BALL));
-        }
-      }
-
-      console.log('[smoke] ball click opens panel:', await clickBall());
-      state('after ball click');
-      console.log(
-        '[smoke] mode after ball click:',
-        await panelWin.webContents.executeJavaScript("document.getElementById('sheet').dataset.mode")
-      );
-      console.log('[smoke] bar bounds:', JSON.stringify(panelWin.getBounds()));
-
-      const barShot = path.join(path.dirname(target), 'bar.png');
-      const barImage = await panelWin.webContents.capturePage();
-      fs.writeFileSync(barShot, barImage.toPNG());
-      console.log('[smoke] bar screenshot saved:', barShot);
-
-      await panelWin.webContents.executeJavaScript("document.getElementById('btn-collapse').click()");
-      await wait(360);
-      console.log(
-        '[smoke] mode after manual expand:',
-        await panelWin.webContents.executeJavaScript("document.getElementById('sheet').dataset.mode")
-      );
-      console.log('[smoke] manual panel bounds:', JSON.stringify(panelWin.getBounds()));
-      fs.writeFileSync(path.join(path.dirname(target), 'panel-empty.png'), (await panelWin.webContents.capturePage()).toPNG());
-
-      await panelWin.webContents.executeJavaScript("document.getElementById('btn-collapse').click()");
-      await wait(320);
-      console.log(
-        '[smoke] shrink to bar stays open:',
-        panelWin.isVisible(),
-        'mode:',
-        await panelWin.webContents.executeJavaScript("document.getElementById('sheet').dataset.mode"),
-        'alwaysOnTop:',
-        panelWin.isAlwaysOnTop(),
-        ballWin.isAlwaysOnTop()
-      );
-
-      collapsePanel();
-      await wait(320);
-      state('after manual collapse');
-
-      console.log('[smoke] ball reopens bar:', await clickBall());
-      console.log(
-        '[smoke] mode after reopen:',
-        await panelWin.webContents.executeJavaScript("document.getElementById('sheet').dataset.mode"),
-        'scrollTop:',
-        await panelWin.webContents.executeJavaScript("document.getElementById('sheet').scrollTop")
-      );
-      const reopenShot = path.join(path.dirname(target), 'reopen-bar.png');
-      fs.writeFileSync(reopenShot, (await panelWin.webContents.capturePage()).toPNG());
-      console.log('[smoke] reopen bar screenshot saved:', reopenShot);
-
-      panelWin.setPosition(24, 24);
-      await panelWin.webContents.executeJavaScript(`(() => {
-        const sheet = document.getElementById('sheet');
-        sheet.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
-        sheet.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }));
-      })()`);
-      await wait(500);
-      console.log('[smoke] held open right after pointerleave:', panelWin.isVisible());
-      await wait(2300);
-      state('after hold expires auto-collapse');
-
-      console.log('[smoke] ball reopens bar after auto-collapse:', await clickBall());
-
-      await panelWin.webContents.executeJavaScript("document.getElementById('btn-library').click()");
-      await wait(260);
-      fs.writeFileSync(path.join(path.dirname(target), 'library.png'), (await panelWin.webContents.capturePage()).toPNG());
-      await panelWin.webContents.executeJavaScript("document.querySelector('#library-items .lib-card').click()");
-      await wait(160);
-      console.log(
-        '[smoke] library card inserted:',
-        await panelWin.webContents.executeJavaScript("document.getElementById('draft').value.length > 0")
-      );
-      await panelWin.webContents.executeJavaScript("document.getElementById('btn-library').click()");
-      await wait(160);
-
-      await panelWin.webContents.executeJavaScript(`(() => {
-        const draft = document.getElementById('draft');
-        draft.value = '/审稿';
-        draft.setSelectionRange(3, 3);
-        draft.dispatchEvent(new Event('input', { bubbles: true }));
-      })()`);
-      await wait(200);
-      const slashCount = await panelWin.webContents.executeJavaScript("document.querySelectorAll('#slash-menu .slash-item').length");
-      await panelWin.webContents.executeJavaScript("document.querySelector('#slash-menu .slash-item').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))");
-      await wait(160);
-      console.log(
-        '[smoke] slash matched:',
-        slashCount,
-        'inserted:',
-        await panelWin.webContents.executeJavaScript("document.getElementById('draft').value.includes('审稿人')")
-      );
-
-      if (process.env.PM_SMOKE_ACTION === 'optimize') {
-        await panelWin.webContents.executeJavaScript(`(() => {
-          const draft = document.getElementById('draft');
-          draft.value = '我在写一个批量处理 CSV 的脚本，想让它读入文件后按地区汇总，并输出一份带表头的报表，但现在的代码遇到空行就报错，帮我整理成可以直接交给执行代理的提示。';
-          draft.dispatchEvent(new Event('input', { bubbles: true }));
-        })()`);
-        await wait(360);
-        console.log(
-          '[smoke] mode after 3-line overflow:',
-          await panelWin.webContents.executeJavaScript("document.getElementById('sheet').dataset.mode"),
-          'compact 3-line bounds:',
-          JSON.stringify(panelWin.getBounds())
-        );
-
-        const panelShot = path.join(path.dirname(target), 'panel.png');
-        const panelImage = await panelWin.webContents.capturePage();
-        fs.writeFileSync(panelShot, panelImage.toPNG());
-        console.log('[smoke] panel screenshot saved:', panelShot);
-
-        const b0 = panelWin.getBounds();
-        windowWidth = 560;
-        panelWin.setBounds({ x: b0.x - 116, y: b0.y, width: 560, height: b0.height });
-        await wait(240);
-        console.log('[smoke] wider 560px reflowed bounds:', JSON.stringify(panelWin.getBounds()));
-        windowWidth = DEFAULT_WINDOW_WIDTH;
-        panelWin.setBounds({ x: b0.x, y: b0.y, width: DEFAULT_WINDOW_WIDTH, height: currentPanelHeight });
-        await wait(240);
-
-        await panelWin.webContents.executeJavaScript(`(() => {
-          const draft = document.getElementById('draft');
-          draft.value = Array.from({ length: 14 }, (_, i) => '第 ' + (i + 1) + ' 行测试内容：超过最大行数限制后固定高度并切换为滚动视窗').join('\\n');
-          draft.dispatchEvent(new Event('input', { bubbles: true }));
-        })()`);
-        await wait(260);
-        console.log(
-          '[smoke] 14-line capped bounds:',
-          JSON.stringify(panelWin.getBounds()),
-          'scrollable:',
-          await panelWin.webContents.executeJavaScript("document.getElementById('draft').classList.contains('is-scrollable')")
-        );
-        const scrollShot = path.join(path.dirname(target), 'panel-scroll.png');
-        fs.writeFileSync(scrollShot, (await panelWin.webContents.capturePage()).toPNG());
-
-        await panelWin.webContents.executeJavaScript(`(() => {
-          const draft = document.getElementById('draft');
-          draft.value = '我在写一个批量处理 CSV 的脚本，想让它读入文件后按地区汇总，并输出一份带表头的报表，但现在的代码遇到空行就报错，帮我整理成可以直接交给执行代理的提示。';
-          draft.dispatchEvent(new Event('input', { bubbles: true }));
-        })()`);
-        await wait(240);
-
-        await panelWin.webContents.executeJavaScript("document.getElementById('btn-primary').click()");
-      }
-
-      await wait(Number(process.env.PM_SMOKE_DELAY || 2600));
-
-      const image = await panelWin.webContents.capturePage();
-      fs.writeFileSync(path.resolve(target), image.toPNG());
-      console.log('[smoke] screenshot saved:', path.resolve(target));
-
-      if (process.env.PM_SMOKE_ACTION === 'optimize') {
-        await panelWin.webContents.executeJavaScript("document.getElementById('btn-suggest').click()");
-        await wait(240);
-        await panelWin.webContents.executeJavaScript("document.querySelector('.suggest-item').click()");
-        await wait(240);
-        fs.writeFileSync(path.join(path.dirname(target), 'suggest-reply.png'), (await panelWin.webContents.capturePage()).toPNG());
-        await panelWin.webContents.executeJavaScript(`(() => {
-          const input = document.getElementById('suggest-input');
-          input.value = 'TypeError: Cannot read properties of undefined';
-          document.getElementById('btn-suggest-apply').click();
-        })()`);
-        await wait(1200);
-        const draftAfterFill = await panelWin.webContents.executeJavaScript("document.getElementById('draft').value");
-        console.log('[smoke] suggestion filled into draft:', draftAfterFill.includes('补充（'));
-
-        const resultText = await panelWin.webContents.executeJavaScript(
-          "document.getElementById('result').value"
-        );
-        console.log('[smoke] result length:', String(resultText || '').length);
-
-        await panelWin.webContents.executeJavaScript("document.getElementById('btn-primary').click()");
-        await wait(400);
-        state('after copy');
-        const copied = await clipboard.readText();
-        console.log(
-          '[smoke] copy collapsed:',
-          !panelWin.isVisible(),
-          'clipboard matches:',
-          copied.trim() === String(resultText || '').trim()
-        );
-
-        console.log('[smoke] ball reopens panel:', await clickBall());
-        await panelWin.webContents.executeJavaScript("document.getElementById('btn-collapse').click()");
-        await wait(350);
-        state('after collapse');
-
-        await setBallVisible(false);
-        await wait(150);
-        state('after ball hidden');
-        await setBallVisible(true);
-        await wait(150);
-        state('after ball shown');
-        collapsePanel();
-        await wait(200);
-        state('after collapse with setting restored');
-
-        showPanel({ settings: true });
-        await wait(450);
-        await panelWin.webContents.executeJavaScript("document.getElementById('btn-test').click()");
-        await wait(600);
-        console.log(
-          '[smoke] test status:',
-          JSON.stringify(
-            await panelWin.webContents.executeJavaScript(
-              "document.getElementById('test-status').textContent"
-            )
-          )
-        );
-        const settingsShot = path.join(path.dirname(target), 'settings.png');
-        const settingsImage = await panelWin.webContents.capturePage();
-        fs.writeFileSync(settingsShot, settingsImage.toPNG());
-        console.log('[smoke] settings bounds (collapsed advanced):', JSON.stringify(panelWin.getBounds()), 'saved:', settingsShot);
-
-        await panelWin.webContents.executeJavaScript("document.getElementById('btn-advanced').click()");
-        await wait(200);
-        console.log('[smoke] settings bounds (expanded advanced):', JSON.stringify(panelWin.getBounds()));
-        await panelWin.webContents.executeJavaScript("document.getElementById('btn-advanced').click()");
-        await wait(180);
-
-        await panelWin.webContents.executeJavaScript("document.querySelector('#theme-group [data-theme=\"dark\"]').click()");
-        await wait(180);
-        fs.writeFileSync(path.join(path.dirname(target), 'settings-dark.png'), (await panelWin.webContents.capturePage()).toPNG());
-        await panelWin.webContents.executeJavaScript("document.querySelector('#theme-group [data-theme=\"light\"]').click()");
-        await wait(120);
-
-        await panelWin.webContents.executeJavaScript("document.getElementById('btn-primary').click()");
-        await wait(500);
-        console.log(
-          '[smoke] save error:',
-          JSON.stringify(
-            await panelWin.webContents.executeJavaScript(
-              "document.getElementById('save-error').textContent"
-            )
-          )
-        );
-
-        await panelWin.webContents.executeJavaScript("document.getElementById('btn-new').click()");
-        await wait(360);
-        console.log(
-          '[smoke] mode after new task:',
-          await panelWin.webContents.executeJavaScript("document.getElementById('sheet').dataset.mode")
-        );
-        console.log('[smoke] new task bounds:', JSON.stringify(panelWin.getBounds()));
-      }
-    } catch (error) {
-      console.error('[smoke] failed:', error);
-    } finally {
-      await clipboard.writeText(clipboardBackup).catch((error) => console.error('[smoke] clipboard restore failed:', error));
-      app.quit();
-    }
-  });
 }
