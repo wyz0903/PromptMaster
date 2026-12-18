@@ -122,7 +122,9 @@ function pickAssets(rawAssets) {
   ));
 
   const exeCandidates = valid.filter((item) => /\.exe$/i.test(item.name));
-  const preferredExe = exeCandidates.find((item) => /^PromptMaster.*\.exe$/i.test(path.basename(item.name)))
+  const preferredExe = exeCandidates.find((item) => /^PromptMaster.*setup.*\.exe$/i.test(path.basename(item.name)))
+    || exeCandidates.find((item) => /setup.*\.exe$/i.test(path.basename(item.name)))
+    || exeCandidates.find((item) => /^PromptMaster.*\.exe$/i.test(path.basename(item.name)))
     || exeCandidates[0]
     || null;
 

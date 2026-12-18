@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg-pr" x1="0.28" y1="0" x2="0.72" y2="1">
+      <stop offset="0%" stop-color="#2c2722"/>
+      <stop offset="100%" stop-color="#181512"/>
+    </linearGradient>
+    <linearGradient id="rim-pr" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fffaf2" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#fffaf2" stop-opacity="0.055"/>
+    </linearGradient>
+    <linearGradient id="ivory-pr" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fdfaf4"/>
+      <stop offset="100%" stop-color="#f1ebe0"/>
+    </linearGradient>
+    <linearGradient id="dot-pr" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e0543e"/>
+      <stop offset="100%" stop-color="#b23b2b"/>
+    </linearGradient>
+  </defs>
+  
+  <path d="M 64 8 L 192 8 C 226.72 8 248 29.28 248 64 L 248 192 C 248 226.72 226.72 248 192 248 L 64 248 C 29.28 248 8 226.72 8 192 L 8 64 C 8 29.28 29.28 8 64 8 Z" fill="url(#bg-pr)"/>
+  
+  <g transform="translate(128 128) scale(1.06) translate(-128 -128)">
+    <g fill="url(#ivory-pr)">
+      
+  <g transform="translate(128 128) scale(0.95) translate(-128 -128)">
+    <path fill-rule="evenodd" d="M48 73 H93 A34.5 34.5 0 0 1 93 142 H72 V181 H48 Z M72 94 V121 H92 A13.5 13.5 0 0 0 92 94 Z"/>
+    <path d="M138 104 H159 V118 H159.5 C164.5 106 174 102.5 187 103.5 V124.5 C171.5 122.5 161.5 130 161.5 145 V181 H138 Z"/>
+  </g>
+
+    </g>
+    <circle cx="190" cy="166.5" r="12" fill="url(#dot-pr)"/>
+  </g>
+</svg>

@@ -1,14 +1,14 @@
-# PromptMaster 0.9.1
+# PromptMaster 0.10.0
 
-Windows x64 悬浮提示词整理工具。按 **Alt+P** 或点击悬浮球唤起，写下草稿，整理后检查差异、按需补充，一键复制并收起。
+Windows x64 悬浮提示词整理工具。按 **Alt+P** 或点击悬浮球唤起，写下草稿，整理后检查差异、按需补充，一键复制并收起。采用 Master 系列统一的清冷石板风视觉语言与朱砂红主题色，支持浅色、深色与跟随系统主题切换。
 
 开源仓库：[wyz0903/PromptMaster](https://github.com/wyz0903/PromptMaster) · MIT License
 
-## 使用和升级
+## 安装和升级
 
-在托盘退出旧版本，再从固定位置启动 `release/PromptMaster-0.9.1.exe`。旧版便携包可以保留。不同版本共用本机用户配置，切换版本前建议复制一份配置目录。开机自启会指向便携包，若移动或改名，请从新位置启动一次并检查启动设置。
+下载并运行 Windows 64 位安装程序 `PromptMaster-0.10.0-win-x64-setup.exe`（默认安装至当前用户目录 `%LOCALAPPDATA%\Programs\PromptMaster`，支持自定义安装路径，无需管理员权限）。升级时直接运行新版安装程序覆盖安装，会自动保留既有配置与个人词库。
 
-支持应用内检查更新：启动后会自动静默检查 [GitHub Releases](https://github.com/wyz0903/PromptMaster/releases)（离线不弹窗报错），也可通过托盘菜单或设置面板中的「检查更新」手动查询；发现新版本后可直接下载便携版 `.exe` 到「下载」目录（存在 `SHA256SUMS.txt` 或 `.sha256` 时自动校验 SHA-256）并在资源管理器中定位，或前往发布页查看完整说明。
+支持应用内检查更新：启动后会自动静默检查 [GitHub Releases](https://github.com/wyz0903/PromptMaster/releases)（离线不弹窗报错），也可通过托盘菜单或设置面板中的「检查更新」手动查询；发现新版本后可直接下载安装程序 `.exe` 到「下载」目录（存在 `SHA256SUMS.txt` 或 `.sha256` 时自动校验 SHA-256）并在资源管理器中定位，或前往发布页查看完整说明。
 
 首次打开在设置中填写 API Key。默认使用 DeepSeek 官方的 `deepseek-flash`。也可以展开高级选项使用兼容 Chat Completions 的服务。远端地址使用 HTTPS，回环地址支持 HTTP。切换服务来源时应重新填写对应密钥。测试连接会向所选服务发送一条简短的测试消息，可能产生服务费用。
 
@@ -30,7 +30,7 @@ Windows x64 悬浮提示词整理工具。按 **Alt+P** 或点击悬浮球唤起
 
 ## 本地数据
 
-在 Windows 上默认配置目录为 `%APPDATA%\PromptMaster`。便携包不代表配置随 exe 移动。
+在 Windows 上默认配置目录为 `%APPDATA%\PromptMaster`。升级或卸载程序不会删除您的本地配置与自定义词库。
 
 - `settings.json` 保存普通偏好和系统加密的密钥。可用时自动迁移旧版明文密钥。加密失败时可重新输入并选择“仅本次”。保存仅本次密钥会移除原持久密钥。清除密钥需点击“保存”生效。
 - `collection.json` 保存自定义词条原文、收藏和最近使用的标识，以普通 JSON 存储。请勿在自定义词条里存放口令或敏感资料。
@@ -48,7 +48,7 @@ npm start
 
 - `npm run preview` 提供浏览器模拟界面，使用内置词库和内存模拟数据，无需填写真实密钥。
 - `npm test` 运行单元、模拟 API 与 Electron 界面测试。需要图形桌面。测试使用临时用户目录、随机本地端口和模拟剪贴板。
-- `npm run dist` 生成 Windows x64 便携包，保留 Electron 与 Chromium 第三方声明。
+- `npm run dist` 生成 Windows x64 本地安装程序（NSIS），保留 Electron 与 Chromium 第三方声明。
 - `npm run smoke:packed` 用本机 Electron 加载 `release/win-unpacked/resources/app.asar` 重跑界面测试。各次截图位于单独的 `.smoke/` 子目录。
 - `npm run verify:release` 检查发布包的版本、文件清单、源码一致性及声明文件，生成 SHA-256 旁文件。
 

@@ -38,7 +38,7 @@ button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .lib-card[aria-pressed="true"] .lib-card-label { color: var(--accent-deep); }
 .lib-card[aria-pressed="true"] .lib-card-label::before { content: "✓ "; }
 .lib-card-label, .lib-card-hint { display: block; width: 100%; text-overflow: ellipsis; white-space: nowrap; }
-.lib-preview { border-top: 1px dashed var(--line); padding-top: 4px; }
+.lib-preview { border-top: 1px solid var(--line); padding-top: 4px; }
 .lib-caption strong { margin-right: auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
 .lib-caption .text-btn { padding: 0 3px; font-size: 11px; flex: none; height: 23px; }
 #lib-favorite, #lib-delete, #lib-error { color: var(--accent-deep); }

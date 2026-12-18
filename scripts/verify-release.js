@@ -10,8 +10,8 @@ const release = path.join(root, 'release');
 const unpacked = path.join(release, 'win-unpacked');
 const archive = path.join(unpacked, 'resources', 'app.asar');
 const { version, productName } = require('../package.json');
-const name = productName + '-' + version + '.exe';
-const portable = path.join(release, name);
+const name = productName + '-' + version + '-win-x64-setup.exe';
+const installer = path.join(release, name);
 const packaged = JSON.parse(asar.extractFile(archive, 'package.json'));
 assert.equal(packaged.version, version);
 assert.equal(packaged.main, 'src/main/main.js');
@@ -31,9 +31,9 @@ for (const dir of ['src', 'assets']) {
     if (fs.statSync(path.join(root, file)).isFile()) assert.ok(asar.statFile(archive, file).size, file);
   }
 }
-const bytes = fs.readFileSync(portable);
+const bytes = fs.readFileSync(installer);
 assert.equal(bytes.subarray(0,2).toString(), 'MZ');
 assert.ok(bytes.length > 1024 * 1024);
 const sha = createHash('sha256').update(bytes).digest('hex');
-fs.writeFileSync(portable + '.sha256', sha + '  ' + name + '\n');
+fs.writeFileSync(installer + '.sha256', sha + '  ' + name + '\n');
 console.log('Release checks passed.', name, bytes.length, 'bytes', sha);

@@ -16,9 +16,11 @@
     <div class="drag-grip" aria-hidden="true"></div>
     <svg class="mark" viewBox="0 0 256 256" width="22" height="22" aria-hidden="true">
       <rect class="mark-bg" x="8" y="8" width="240" height="240" rx="56"/>
-      <path class="mark-ink" fill-rule="evenodd" d="M50 73H95A34.5 34.5 0 0 1 95 142H74V181H50ZM74 94V121H94A13.5 13.5 0 0 0 94 94Z"/>
-      <path class="mark-ink" d="M142 104H163V118H163.5C168.5 106 178 102.5 191 103.5V124.5C175.5 122.5 165.5 130 165.5 145V181H142Z"/>
-      <rect class="mark-cursor" x="177" y="166" width="30" height="15" rx="4.5"/>
+      <g transform="translate(128 128) scale(0.95) translate(-128 -128)">
+        <path class="mark-ink" fill-rule="evenodd" d="M48 73H93A34.5 34.5 0 0 1 93 142H72V181H48ZM72 94V121H92A13.5 13.5 0 0 0 92 94Z"/>
+        <path class="mark-ink" d="M138 104H159V118H159.5C164.5 106 174 102.5 187 103.5V124.5C171.5 122.5 161.5 130 161.5 145V181H138Z"/>
+      </g>
+      <circle class="mark-cursor" cx="190" cy="166.5" r="12.5"/>
     </svg>
     <span id="view-label" class="view-label">草稿</span>
 
@@ -122,7 +124,7 @@
         <div class="update-section" id="update-section">
           <div class="update-row">
             <span class="field-label">版本</span>
-            <span id="app-version" class="version-tag">v0.9.1</span>
+            <span id="app-version" class="version-tag">v0.10.0</span>
             <span id="update-status" class="update-status" role="status"></span>
             <button id="btn-check-update" class="text-btn update-check-btn" type="button">检查更新</button>
           </div>
@@ -133,7 +135,7 @@
             </div>
             <div id="update-notes" class="update-notes is-hidden"></div>
             <div class="update-actions">
-              <button id="btn-download-update" class="btn-ink btn-mini" type="button">下载更新包</button>
+              <button id="btn-download-update" class="btn-ink btn-mini" type="button">下载安装程序</button>
               <button id="btn-open-release" class="text-btn" type="button">查看发布页</button>
             </div>
           </div>

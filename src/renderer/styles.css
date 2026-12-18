@@ -1,56 +1,74 @@
 :root {
+  color-scheme: light;
   --sheet-h: 44px;
-  --paper: rgba(249, 246, 239, 0.88);
-  --paper-solid: #faf7f0;
-  --ink: #24211c;
-  --ink-soft: #3e3932;
-  --muted: #6b6459;
-  --faint: #857d70;
-  --line: rgba(36, 33, 28, 0.16);
-  --line-strong: rgba(36, 33, 28, 0.26);
-  --line-soft: rgba(36, 33, 28, 0.09);
-  --accent: #b23b2b;
-  --accent-deep: #8e2b1f;
-  --accent-wash: rgba(178, 59, 43, 0.1);
-  --focus: rgba(178, 59, 43, 0.24);
-  --hover-bg: rgba(36, 33, 28, 0.055);
-  --input-bg: rgba(255, 255, 255, 0.5);
-  --input-bg-focus: rgba(255, 255, 255, 0.76);
-  --btn-ink-bg: #24211c;
-  --btn-ink-hover: #3e3932;
-  --btn-ink-fg: #faf7f0;
-  --switch-track: rgba(36, 33, 28, 0.18);
-  --switch-knob: #fbf8f1;
+  --paper: rgba(255, 255, 255, 0.95);
+  --paper-solid: #ffffff;
+  --surface-subtle: #f4f6fa;
+  --surface-elevated: #f9fafd;
+  --ink: #1c2638;
+  --ink-soft: #3a475e;
+  --muted: #58667d;
+  --faint: #7d8ba3;
+  --line: #dce1ea;
+  --line-strong: #c3cbd9;
+  --line-soft: #e9edf4;
+  --accent: #b83b2e;
+  --accent-deep: #962c21;
+  --accent-fill: #b83b2e;
+  --accent-fill-hover: #962c21;
+  --accent-wash: rgba(184, 59, 46, 0.1);
+  --focus: rgba(184, 59, 46, 0.28);
+  --hover-bg: rgba(28, 38, 56, 0.055);
+  --input-bg: #f9fafd;
+  --input-bg-focus: #ffffff;
+  --btn-ink-bg: var(--accent-fill);
+  --btn-ink-hover: var(--accent-fill-hover);
+  --btn-ink-fg: #ffffff;
+  --seg-active-bg: #1c2638;
+  --seg-active-fg: #ffffff;
+  --switch-track: rgba(28, 38, 56, 0.2);
+  --switch-knob: #ffffff;
   --mark-bg: #231f1b;
   --mark-stroke: none;
-  --font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --scroll-thumb: rgba(28, 38, 56, 0.18);
+  --shadow-sheet: 0 14px 36px -14px rgba(15, 23, 42, 0.24), 0 2px 8px rgba(15, 23, 42, 0.08);
+  --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 :root[data-theme="dark"] {
-  --paper: rgba(31, 29, 26, 0.92);
-  --paper-solid: #24211d;
-  --ink: #f1ece2;
-  --ink-soft: #d4cdc0;
-  --muted: #a1998b;
-  --faint: #756e63;
-  --line: rgba(241, 236, 226, 0.14);
-  --line-strong: rgba(241, 236, 226, 0.26);
-  --line-soft: rgba(241, 236, 226, 0.08);
-  --accent: #dc5843;
-  --accent-deep: #f07b67;
-  --accent-wash: rgba(220, 88, 67, 0.18);
-  --focus: rgba(220, 88, 67, 0.34);
-  --hover-bg: rgba(241, 236, 226, 0.08);
-  --input-bg: rgba(255, 255, 255, 0.055);
-  --input-bg-focus: rgba(255, 255, 255, 0.1);
-  --btn-ink-bg: #f1ece2;
-  --btn-ink-hover: #ffffff;
-  --btn-ink-fg: #1d1a17;
-  --switch-track: rgba(241, 236, 226, 0.2);
-  --switch-knob: #1f1c19;
-  --mark-bg: #2e2a25;
-  --mark-stroke: rgba(241, 236, 226, 0.22);
+  color-scheme: dark;
+  --paper: rgba(20, 25, 35, 0.95);
+  --paper-solid: #141923;
+  --surface-subtle: #0f141d;
+  --surface-elevated: #1b2230;
+  --ink: #e8eef7;
+  --ink-soft: #c2cde0;
+  --muted: #8f9db5;
+  --faint: #637089;
+  --line: #252f42;
+  --line-strong: #384762;
+  --line-soft: #1d2636;
+  --accent: #ee6c5c;
+  --accent-deep: #f68779;
+  --accent-fill: #c74335;
+  --accent-fill-hover: #d85143;
+  --accent-wash: rgba(238, 108, 92, 0.16);
+  --focus: rgba(238, 108, 92, 0.36);
+  --hover-bg: rgba(226, 234, 246, 0.07);
+  --input-bg: #1b2230;
+  --input-bg-focus: #222b3c;
+  --btn-ink-bg: var(--accent-fill);
+  --btn-ink-hover: var(--accent-fill-hover);
+  --btn-ink-fg: #ffffff;
+  --seg-active-bg: #e8eef7;
+  --seg-active-fg: #0f141d;
+  --switch-track: rgba(226, 234, 246, 0.22);
+  --switch-knob: #e8eef7;
+  --mark-bg: #231f1b;
+  --mark-stroke: rgba(232, 238, 247, 0.2);
+  --scroll-thumb: rgba(226, 234, 246, 0.18);
+  --shadow-sheet: 0 18px 42px -14px rgba(0, 0, 0, 0.62), 0 2px 10px rgba(0, 0, 0, 0.32);
 }
 
 * {
@@ -106,9 +124,7 @@ button {
   border-radius: 12px;
   background: var(--paper);
   transform-origin: calc(100% - 22px) 22px;
-  box-shadow:
-    0 10px 26px -14px rgba(32, 26, 18, 0.45),
-    0 2px 6px rgba(32, 26, 18, 0.09);
+  box-shadow: var(--shadow-sheet);
   transition:
     height 0.16s var(--ease),
     transform 0.18s var(--ease),
@@ -180,7 +196,7 @@ body.is-resizing .resize-handle {
   top: 42px;
   left: 14px;
   right: 14px;
-  border-top: 1px dashed var(--line);
+  border-top: 1px solid var(--line);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.16s ease;
@@ -400,7 +416,7 @@ body.is-resizing .resize-handle {
 .editor::-webkit-scrollbar-thumb,
 .settings-form::-webkit-scrollbar-thumb,
 .suggest-list::-webkit-scrollbar-thumb {
-  background: rgba(36, 33, 28, 0.16);
+  background: var(--scroll-thumb);
   border: 3px solid transparent;
   border-radius: 999px;
   background-clip: padding-box;
@@ -432,11 +448,11 @@ body.is-resizing .resize-handle {
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  transition: color 0.12s ease, background-color 0.12s ease;
+  transition: color 0.14s var(--ease), background-color 0.14s var(--ease);
 }
 
 .icon-btn:hover {
@@ -473,15 +489,14 @@ body.is-resizing .resize-handle {
   margin-left: 3px;
   padding: 0 12px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--btn-ink-bg);
   color: var(--btn-ink-fg);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
   cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  transition: background-color 0.12s ease, opacity 0.12s ease;
+  transition: background-color 0.14s var(--ease), opacity 0.14s var(--ease);
 }
 
 .btn-ink:hover:not(:disabled) {
@@ -509,7 +524,7 @@ body.is-resizing .resize-handle {
   display: flex;
   align-items: center;
   gap: 10px;
-  border-top: 1px dashed var(--line);
+  border-top: 1px solid var(--line);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -604,7 +619,7 @@ body.is-resizing .resize-handle {
   align-items: center;
   gap: 5px;
   padding: 0 8px;
-  border: 1px solid rgba(178, 59, 43, 0.2);
+  border: 1px solid var(--focus);
   border-radius: 999px;
   background: var(--accent-wash);
   color: var(--accent-deep);
@@ -614,7 +629,7 @@ body.is-resizing .resize-handle {
 }
 
 .suggest-chip:hover {
-  border-color: rgba(178, 59, 43, 0.32);
+  border-color: var(--accent);
 }
 
 .chip-dot {

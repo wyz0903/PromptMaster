@@ -250,6 +250,24 @@ test('release payload parsing extracts exe asset, checksum file and safe URLs', 
   assert.equal(parsed.checksumAsset.name, 'SHA256SUMS.txt');
   assert.match(parsed.notes, /Added in-app updates and docs/);
 
+  const setupParsed = parseReleasePayload({
+    tag_name: 'v0.10.0',
+    html_url: 'https://github.com/wyz0903/PromptMaster/releases/tag/v0.10.0',
+    assets: [
+      {
+        name: 'PromptMaster-0.10.0.exe',
+        size: 102400,
+        browser_download_url: 'https://github.com/wyz0903/PromptMaster/releases/download/v0.10.0/PromptMaster-0.10.0.exe'
+      },
+      {
+        name: 'PromptMaster-0.10.0-win-x64-setup.exe',
+        size: 102400,
+        browser_download_url: 'https://github.com/wyz0903/PromptMaster/releases/download/v0.10.0/PromptMaster-0.10.0-win-x64-setup.exe'
+      }
+    ]
+  }, '0.9.1');
+  assert.equal(setupParsed.asset.name, 'PromptMaster-0.10.0-win-x64-setup.exe');
+
   const fallback = parseReleasePayload({
     tag_name: 'v0.9.1',
     html_url: 'http://evil.example/phish',

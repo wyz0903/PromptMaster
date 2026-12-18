@@ -1,7 +1,7 @@
 {
   "name": "promptmaster",
   "productName": "PromptMaster",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "private": true,
   "license": "MIT",
   "repository": "https://github.com/wyz0903/PromptMaster",
@@ -15,7 +15,7 @@
     "verify:release": "node scripts/verify-release.js",
     "smoke:packed": "node scripts/smoke.js --packed",
     "smoke": "node scripts/smoke.js",
-    "dist": "electron-builder --win portable"
+    "dist": "electron-builder --win nsis"
   },
   "build": {
     "appId": "io.promptmaster.app",
@@ -37,15 +37,26 @@
       "icon": "assets/icon.ico",
       "target": [
         {
-          "target": "portable",
+          "target": "nsis",
           "arch": [
             "x64"
           ]
         }
       ]
     },
-    "portable": {
-      "artifactName": "PromptMaster-${version}.exe"
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PromptMaster",
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico",
+      "language": "2052",
+      "artifactName": "PromptMaster-${version}-win-x64-setup.exe"
     }
   },
   "devDependencies": {

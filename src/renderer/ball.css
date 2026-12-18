@@ -1,26 +1,26 @@
 :root {
-  --ink: #221e1a;
-  --line: rgba(36, 33, 28, 0.18);
-  --line-strong: rgba(36, 33, 28, 0.3);
-  --accent: #c94430;
-  --accent-hover: #da4d37;
-  --accent-ring: rgba(178, 59, 43, 0.42);
-  --ball-bg: linear-gradient(180deg, rgba(252, 250, 245, 0.98) 0%, rgba(244, 239, 230, 0.96) 100%);
-  --ball-bg-hover: linear-gradient(180deg, #ffffff 0%, #f8f4ec 100%);
-  --ball-highlight: rgba(255, 255, 255, 0.88);
+  --ink: #1c2638;
+  --line: #c3cbd9;
+  --line-strong: #9aa7bd;
+  --accent: #b83b2e;
+  --accent-hover: #c94435;
+  --accent-ring: rgba(184, 59, 46, 0.38);
+  --ball-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(244, 246, 250, 0.96) 100%);
+  --ball-bg-hover: linear-gradient(180deg, #ffffff 0%, #eef2f8 100%);
+  --ball-highlight: rgba(255, 255, 255, 0.92);
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 :root[data-theme="dark"] {
-  --ink: #f4efe6;
-  --line: rgba(244, 239, 230, 0.18);
-  --line-strong: rgba(244, 239, 230, 0.32);
-  --accent: #df5b46;
-  --accent-hover: #f06e58;
-  --accent-ring: rgba(223, 91, 70, 0.5);
-  --ball-bg: linear-gradient(180deg, rgba(48, 44, 39, 0.97) 0%, rgba(30, 27, 24, 0.96) 100%);
-  --ball-bg-hover: linear-gradient(180deg, rgba(58, 53, 47, 0.98) 0%, rgba(37, 34, 30, 0.98) 100%);
-  --ball-highlight: rgba(255, 248, 238, 0.14);
+  --ink: #e8eef7;
+  --line: #324058;
+  --line-strong: #495c7c;
+  --accent: #ee6c5c;
+  --accent-hover: #f68779;
+  --accent-ring: rgba(238, 108, 92, 0.48);
+  --ball-bg: linear-gradient(180deg, rgba(31, 39, 54, 0.98) 0%, rgba(20, 25, 35, 0.96) 100%);
+  --ball-bg-hover: linear-gradient(180deg, rgba(39, 49, 68, 0.98) 0%, rgba(25, 32, 46, 0.98) 100%);
+  --ball-highlight: rgba(232, 238, 247, 0.12);
 }
 
 * {

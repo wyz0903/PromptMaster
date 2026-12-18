@@ -142,13 +142,18 @@ $ivoryBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
 $g.FillPath($ivoryBrush, $pPath)
 $g.FillPath($ivoryBrush, $rPath)
 
-# Vermilion prompt underscore cursor
-$barPath = New-RoundRectPath 177.0 166.0 30.0 15.0 4.5
-$barRect = New-Object System.Drawing.RectangleF(177.0, 165.0, 30.0, 17.0)
+# Vermilion theme dot
+$dotR = 12.0
+$dotX = 190.0 - $dotR
+$dotY = 166.5 - $dotR
+$dotD = $dotR * 2.0
+$barPath = New-Object System.Drawing.Drawing2D.GraphicsPath
+$barPath.AddEllipse($dotX, $dotY, $dotD, $dotD)
+$barRect = New-Object System.Drawing.RectangleF($dotX, $dotY, $dotD, $dotD)
 $barBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
   $barRect,
   [System.Drawing.Color]::FromArgb(255, 224, 84, 62),
-  [System.Drawing.Color]::FromArgb(255, 186, 58, 40),
+  [System.Drawing.Color]::FromArgb(255, 178, 59, 43),
   90.0
 )
 $g.FillPath($barBrush, $barPath)
