@@ -145,6 +145,17 @@ test('diff restores both texts exactly, including long inputs and emoji', () => 
   }
 });
 
+test('large final paragraphs preserve whole lines without rescanning the tail', () => {
+  const before = '旧稿\n保留这行 📚\n' + '甲'.repeat(32000);
+  const after = '改稿\n保留这行 📚\n' + '乙'.repeat(32000);
+  const start = performance.now();
+  const parts = diff(before, after);
+  assert.ok(performance.now() - start < 1000, 'diff blocked the renderer for over a second');
+  assert.ok(parts.some(p => p.kind === 'span' && p.text.includes('保留这行 📚')));
+  assert.equal(parts.filter(p => p.kind !== 'del').map(p => p.text).join(''), after);
+  assert.equal(parts.filter(p => p.kind !== 'ins').map(p => p.text).join(''), before);
+});
+
 for (const [label, body, pattern] of [
   ['missing terminator', frame('部分'), /提前结束/],
   ['damaged frame', frame('起')+'data: {x\n\n'+frame('终')+done, /损坏/],

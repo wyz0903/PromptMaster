@@ -1,12 +1,20 @@
 'use strict';
 
 // External test driver. Exercise the same main/preload/renderers from source or app.asar.
-const { app, globalShortcut } = require('electron');
+const { app } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const work = process.env.PM_SMOKE;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Keep synthetic input and screenshots independent of the user's active window.
+app.on('browser-window-created', (_, win) => {
+  win.setOpacity(0);
+  win.setFocusable(false);
+  win.setSkipTaskbar(true);
+  win.setIgnoreMouseEvents(true);
+});
 
 app.once('pm:test', async api => {
   const { ballWin: ball } = api;

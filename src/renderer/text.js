@@ -76,12 +76,14 @@
         }
       } else if (lines && area && left.includes('\n') && right.includes('\n') && left.length + right.length < 500000) {
         // Match intact lines, then spend the remaining character budget only on edited runs.
+        // A sticky match stops at the unterminated final line instead of rescanning each suffix.
+        const line = /[^\n]*\n/gy;
         const positions = new Map();
-        for (const m of right.matchAll(/[^\n]*\n/g)) {
+        for (const m of right.matchAll(line)) {
           positions.set(m[0], positions.has(m[0]) ? -1 : m.index);
         }
         let i = 0, j = 0;
-        for (const m of left.matchAll(/[^\n]*\n/g)) {
+        for (const m of left.matchAll(line)) {
           const at = positions.get(m[0]);
           if (at === undefined || at < j || !m[0].trim()) continue;
           compare(left.slice(i, m.index), right.slice(j, at), false);
