@@ -192,21 +192,6 @@
 
 /* ---------- 词库浮层与 / 速查 ---------- */
 
-.library-popover {
-  top: 48px;
-  bottom: auto;
-  padding: 9px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.library-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .library-domains {
   flex: none;
   display: inline-flex;
@@ -240,8 +225,8 @@
 }
 
 .library-search {
-  height: 26px;
-  padding: 0 8px;
+  height: 30px;
+  padding: 0 10px;
   font-size: 11.5px;
 }
 
@@ -320,17 +305,6 @@
   transform: scale(0.985);
 }
 
-.lib-card.is-block {
-  grid-column: 1 / -1;
-}
-
-.lib-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
 .lib-card-label {
   font-size: 12px;
   font-weight: 600;
@@ -338,16 +312,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.lib-card-badge {
-  flex: none;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--accent-wash);
-  color: var(--accent-deep);
-  font-size: 10px;
-  line-height: 16px;
 }
 
 .lib-card-hint {

@@ -17,8 +17,6 @@ const {
 } = require('electron');
 
 const settingsStore = require('./settings');
-const { testConnection } = require('./api');
-const { createCollection } = require('./collection');
 const { endpoint, publicSettings } = settingsStore;
 const { applyLogin } = require('./login');
 const { registerHotkey, validateHotkeyCombo, checkHotkeyAvailability } = require('./hotkeys').createHotkeys(togglePanel);
@@ -27,7 +25,6 @@ const { RELEASES_PAGE_URL, isAllowedGithubUrl, checkForUpdates, downloadUpdate }
 const APP_VERSION = require('../../package.json').version;
 const testing = !app.isPackaged && process.env.PM_SMOKE && process.env.PM_USER_DATA;
 let clipboard = systemClipboard;
-const { getLibrary } = require('../library');
 
 const PROJECT_ROOT = path.join(__dirname, '..', '..');
 const ICON_ICO = path.join(PROJECT_ROOT, 'assets', 'icon.ico');
@@ -48,7 +45,7 @@ let tray = null;
 let quitting = false;
 let loginWarning = '';
 let hotkeyOk = true;
-let currentHotkey = 'Alt+P';
+let ballPosition;
 let themePref = 'system';
 let ballVisible = true;
 let panelReady = false;
@@ -93,8 +90,7 @@ let updateState = {
 app.setName('PromptMaster');
 if (process.platform === 'win32') app.setAppUserModelId('io.promptmaster.app');
 app.commandLine.appendSwitch('disable-background-networking');
-app.commandLine.appendSwitch('disable-renderer-backgrounding');
-app.commandLine.appendSwitch('disable-features', 'MediaRouter,CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-features', 'MediaRouter');
 
 if (process.env.PM_USER_DATA) {
   app.setPath('userData', path.resolve(process.env.PM_USER_DATA));
@@ -121,11 +117,9 @@ async function bootstrap() {
   themePref = settings.theme || 'system';
   windowWidth = clampWidth(settings.panelWidth);
 
-  createBallWindow();
-  placeBallAt(settings.ballX, settings.ballY);
-  if (!ballVisible || process.env.PM_SMOKE) {
-    ensurePanelWindow();
-  }
+  ballPosition = resolveBallPosition(settings.ballX, settings.ballY);
+  if (ballVisible) createBallWindow();
+  else ensurePanelWindow();
 
   hotkeyOk = registerHotkey(settings.hotkey);
   if (!hotkeyOk) {
@@ -135,6 +129,8 @@ async function bootstrap() {
     try { applyLogin(app, true); } catch (e) { loginWarning = e.message; }
   }
   nativeTheme.on('updated', broadcastTheme);
+  screen.on('display-removed', fitWindows);
+  screen.on('display-metrics-changed', fitWindows);
 
   updateTrayMenu();
   if (!testing) {
@@ -145,7 +141,8 @@ async function bootstrap() {
   }
   if (testing) {
     app.emit('pm:test', {
-      panelWin, ballWin, showPanel, collapsePanel, setBallVisible, checkHotkeyAvailability,
+      get panelWin() { return panelWin; },
+      ballWin, showPanel, collapsePanel, setBallVisible, checkHotkeyAvailability,
       setClipboard(mock) { clipboard = mock; },
       get ballVisible() { return ballVisible; },
       setWidth(w) { windowWidth = w; },
@@ -224,18 +221,6 @@ function createPanelWindow() {
   pinOnTop(panelWin);
   panelWin.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
-  panelWin.once('ready-to-show', () => {
-    panelReady = true;
-    if (pendingPanelShow) {
-      const options = pendingPanelShow;
-      pendingPanelShow = null;
-      initialShowDone = true;
-      showPanel(options);
-    } else {
-      maybeInitialShow();
-    }
-  });
-
   panelWin.on('show', () => pinOnTop(panelWin));
 
   panelWin.on('blur', () => {
@@ -266,6 +251,11 @@ function createPanelWindow() {
   panelWin.webContents.on('will-navigate', (event) => event.preventDefault());
   panelWin.webContents.on('render-process-gone', (event, details) => {
     console.error('[PromptMaster] 面板渲染进程退出：', details.reason);
+    if (quitting) return;
+    panelReady = false;
+    panelState = 'hidden';
+    panelWin.destroy();
+    showBall();
   });
 }
 
@@ -294,13 +284,15 @@ function createBallWindow() {
     }
   });
 
+  ballWin.setPosition(ballPosition.x, ballPosition.y);
   pinOnTop(ballWin);
   ballWin.loadFile(path.join(__dirname, '..', 'renderer', 'ball.html'));
 
   ballWin.once('ready-to-show', () => {
     ballReady = true;
-    maybeInitialShow();
-    setImmediate(ensurePanelWindow);
+    if (initialShowDone) {
+      if (panelState === 'hidden') showBall();
+    } else maybeInitialShow();
   });
 
   ballWin.on('minimize', () => {
@@ -322,6 +314,7 @@ function createBallWindow() {
   });
 
   ballWin.on('closed', () => {
+    ballReady = false;
     ballWin = null;
   });
 
@@ -536,7 +529,9 @@ function collapsePanel(options = {}) {
 }
 
 function showBall() {
-  if (!ballWin || ballWin.isDestroyed() || !ballVisible) return;
+  if (!ballVisible || quitting) return;
+  if (!ballWin || ballWin.isDestroyed()) return createBallWindow();
+  if (!ballReady) return;
   if (ballWin.isMinimized()) ballWin.restore();
   ballWin.showInactive();
   pinOnTop(ballWin);
@@ -562,18 +557,20 @@ function togglePanel() {
 
 /* ---------- 窗口几何与动画 ---------- */
 
+function fitWindows() {
+  if (quitting) return;
+  const ball = getBallBounds();
+  ballPosition = resolveBallPosition(ball.x, ball.y);
+  ballWin?.setPosition(ballPosition.x, ballPosition.y);
+  if (panelWin?.isVisible() && !panelDrag && !panelResize) panelWin.setBounds(boundsForMode(panelMode));
+}
+
 function getBallBounds() {
   if (ballWin && !ballWin.isDestroyed()) {
     const bounds = ballWin.getBounds();
     return { x: bounds.x, y: bounds.y, width: BALL_WIDTH, height: BALL_HEIGHT };
   }
-  const area = screen.getPrimaryDisplay().workArea;
-  return {
-    x: area.x + area.width - BALL_WIDTH - 24,
-    y: area.y + Math.round(area.height / 2 - BALL_HEIGHT / 2),
-    width: BALL_WIDTH,
-    height: BALL_HEIGHT
-  };
+  return { ...ballPosition, width: BALL_WIDTH, height: BALL_HEIGHT };
 }
 
 function clampWidth(value) {
@@ -690,13 +687,11 @@ async function finishPanelDrag() {
 
   const bounds = panelWin.getBounds();
   const ballX = panelAnchorRight ? bounds.x + windowWidth - BALL_WIDTH : bounds.x;
-  const ballPos = resolveBallPosition(ballX, bounds.y);
-  if (ballWin && !ballWin.isDestroyed()) {
-    ballWin.setPosition(ballPos.x, ballPos.y);
-  }
+  ballPosition = resolveBallPosition(ballX, bounds.y);
+  ballWin?.setPosition(ballPosition.x, ballPosition.y);
 
   try {
-    await settingsStore.save({ ballX: ballPos.x, ballY: ballPos.y });
+    await settingsStore.save({ ballX: ballPosition.x, ballY: ballPosition.y });
   } catch (error) {
     console.error('[PromptMaster] 保存窗口位置失败：', error);
   }
@@ -772,13 +767,11 @@ async function finishPanelResize() {
 
   const bounds = panelWin.getBounds();
   const ballX = panelAnchorRight ? bounds.x + windowWidth - BALL_WIDTH : bounds.x;
-  const ballPos = resolveBallPosition(ballX, bounds.y);
-  if (ballWin && !ballWin.isDestroyed()) {
-    ballWin.setPosition(ballPos.x, ballPos.y);
-  }
+  ballPosition = resolveBallPosition(ballX, bounds.y);
+  ballWin?.setPosition(ballPosition.x, ballPosition.y);
 
   try {
-    await settingsStore.save({ panelWidth: windowWidth, ballX: ballPos.x, ballY: ballPos.y });
+    await settingsStore.save({ panelWidth: windowWidth, ballX: ballPosition.x, ballY: ballPosition.y });
   } catch (error) {
     console.error('[PromptMaster] 保存窗口宽度失败：', error);
   }
@@ -804,12 +797,6 @@ function resolveBallPosition(x, y) {
     x: Math.round(clamp(targetX, area.x, area.x + area.width - BALL_WIDTH)),
     y: Math.round(clamp(targetY, area.y, area.y + area.height - BALL_HEIGHT))
   };
-}
-
-function placeBallAt(x, y) {
-  if (!ballWin || ballWin.isDestroyed()) return;
-  const position = resolveBallPosition(x, y);
-  ballWin.setPosition(position.x, position.y);
 }
 
 function startBallDrag() {
@@ -860,7 +847,7 @@ async function finishBallDrag({ clicked }) {
 
   if (!ballWin || ballWin.isDestroyed()) return;
   const [x, y] = ballWin.getPosition();
-  const position = resolveBallPosition(x, y);
+  const position = ballPosition = resolveBallPosition(x, y);
   ballWin.setPosition(position.x, position.y);
 
   try {
@@ -882,7 +869,7 @@ function publicUpdateState() {
     publishedAt: updateState.publishedAt,
     notes: updateState.notes,
     asset: updateState.asset ? { name: updateState.asset.name, size: updateState.asset.size } : null,
-    hasChecksum: !!updateState.checksumAsset,
+    hasChecksum: !!(updateState.checksumAsset || updateState.asset?.sha256),
     progress: updateState.progress ? { ...updateState.progress } : null,
     downloadedPath: updateState.downloadedPath,
     verified: updateState.verified,
@@ -891,8 +878,9 @@ function publicUpdateState() {
 }
 
 function setUpdateState(patch) {
+  const previous = updateMenuLabel();
   updateState = { ...updateState, ...patch };
-  updateTrayMenu();
+  if (previous !== updateMenuLabel()) updateTrayMenu();
   if (panelWin && !panelWin.isDestroyed()) {
     panelWin.webContents.send('update:changed', publicUpdateState());
   }
@@ -1113,6 +1101,15 @@ function handle(channel, handler) {
 }
 
 function registerIpc() {
+  // Deliver the first hotkey or tray action after the renderer has bound all listeners.
+  handle('panel:ready', () => {
+    panelReady = true;
+    if (!pendingPanelShow) return maybeInitialShow();
+    const options = pendingPanelShow;
+    pendingPanelShow = null;
+    initialShowDone = true;
+    showPanel(options);
+  });
   handle('app:meta', () => ({
     hotkeyOk,
     resolvedTheme: getResolvedTheme(),
@@ -1137,10 +1134,13 @@ function registerIpc() {
 
   handle('hotkey:check', (event, accelerator) => checkHotkeyAvailability(accelerator));
 
-  handle('library:load', () => getLibrary());
+  handle('library:load', () => require('../library').getLibrary());
 
-  const collection = createCollection(path.join(app.getPath('userData'), 'collection.json'));
-  handle('library:personal', (_, action) => collection(action));
+  let collection;
+  handle('library:personal', (_, action) => {
+    collection ||= require('./collection').createCollection(path.join(app.getPath('userData'), 'collection.json'));
+    return collection(action);
+  });
   handle('settings:load', async () => ({ ...publicSettings(await settingsStore.load()), loginWarning }));
 
   handle('settings:save', async (event, payload) => {
@@ -1189,7 +1189,7 @@ function registerIpc() {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 45000);
     try {
-      const reply = await testConnection({ settings: merged, signal: controller.signal });
+      const reply = await require('./api').testConnection({ settings: merged, signal: controller.signal });
       return { ok: true, reply };
     } catch (error) {
       const message = controller.signal.aborted ? '连接超时（45 秒）' : (error.message || '连接失败');
@@ -1204,8 +1204,10 @@ function registerIpc() {
   handle('clipboard:load', async (_, token) => {
     const valid = () => token === panelToken && panelWin?.isVisible() && panelState !== 'collapsing';
     if (!(await settingsStore.load()).autoLoadClipboard || !valid()) return '';
-    const text = await clipboard.readText().catch(() => '');
-    return valid() ? text : '';
+    try {
+      const text = await clipboard.readText();
+      return valid() ? text : '';
+    } catch { return ''; }
   });
 
   handle('clipboard:writeAndCollapse', async (event, text) => {
@@ -1265,6 +1267,7 @@ function registerIpc() {
     await finishPanelResize();
   });
 
+  handle('ball:open', () => showPanel({ summon: true }));
   handle('ball:drag-start', () => {
     startBallDrag();
   });

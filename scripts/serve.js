@@ -26,7 +26,7 @@ const server = http.createServer((request, response) => {
 
     if (pathname === '/preview-items.js') {
       response.writeHead(200, { 'Content-Type': MIME['.js'], 'Cache-Control': 'no-store' });
-      response.end('window.PMPreviewItems = ' + JSON.stringify(require('../src/library').getLibrary()));
+      response.end('window.PMPreviewVersion = ' + JSON.stringify(require('../package.json').version) + ';window.PMPreviewItems = ' + JSON.stringify(require('../src/library').getLibrary()));
       return;
     }
     const isAsset = pathname.startsWith('/assets/');
@@ -52,7 +52,7 @@ const server = http.createServer((request, response) => {
         'Cache-Control': 'no-store'
       });
       if (pathname === '/index.html') {
-        data = data.toString().replace('<script src="preview.js">', '<script src="preview-items.js"></script><script src="preview.js">');
+        data = data.toString().replace('<script src="app.js">', '<script src="preview-items.js"></script><script src="preview.js"></script><script src="app.js">');
       }
       response.end(data);
     });

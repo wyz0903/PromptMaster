@@ -21,16 +21,19 @@ for (const file of ['LICENSE.electron.txt', 'LICENSES.chromium.html', productNam
 }
 for (const entry of asar.listPackage(archive)) {
   const file = entry.slice(1);
-  assert.match(file, /^(?:assets|src)(?:[\\/]|$)|^package\.json$/);
+  assert.match(file, /^(?:assets|src)(?:[\\/]|$)|^(?:package\.json|LICENSE)$/);
   if (file === 'package.json' || asar.statFile(archive, file).files) continue;
   assert.ok(asar.extractFile(archive, file).equals(fs.readFileSync(path.join(root, file))), file);
 }
-for (const dir of ['src', 'assets']) {
-  for (const relative of fs.readdirSync(path.join(root, dir), { recursive: true })) {
-    const file = path.join(dir, relative);
-    if (fs.statSync(path.join(root, file)).isFile()) assert.ok(asar.statFile(archive, file).size, file);
-  }
+for (const file of ['src/renderer/preview.js', 'assets/icon.png', 'assets/icon.svg']) {
+  assert.throws(() => asar.extractFile(archive, file));
 }
+for (const relative of fs.readdirSync(path.join(root, 'src'), { recursive: true })) {
+  const file = path.join('src', relative);
+  if (file === path.join('src', 'renderer', 'preview.js')) continue;
+  if (fs.statSync(path.join(root, file)).isFile()) assert.ok(asar.statFile(archive, file).size, file);
+}
+for (const file of ['LICENSE', 'assets/icon.ico']) assert.ok(asar.statFile(archive, file).size, file);
 const bytes = fs.readFileSync(installer);
 assert.equal(bytes.subarray(0,2).toString(), 'MZ');
 assert.ok(bytes.length > 1024 * 1024);

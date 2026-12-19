@@ -1,69 +1,62 @@
 'use strict';
 
-const { settingsReady, optimizeDraft } = require('./api');
 const settingsStore = require('./settings');
 
 module.exports = function registerRequests(handle) {
-  let active = null;
-  handle('opt:start', async (event, message) => {
-    const token = message && message.token;
-    const draft = message && message.draft;
-    if (typeof token !== 'string' || !token || typeof draft !== 'string') return { ok: false, error: '内部错误：缺少请求标识' };
-
-    const settings = await settingsStore.load();
-    const missing = settingsReady(settings);
-    if (missing.length) return { ok: false, error: `请先在设置里填写：${missing.join('、')}` };
-    if (!String(draft || '').trim()) return { ok: false, error: '草稿是空的' };
-
-    active?.controller.abort();
-
-    const controller = new AbortController();
-    let idleTimer = null;
-    let timedOut = false;
-    const armIdle = () => {
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, 120000);
+  let active;
+  handle('opt:start', async ({ sender }, message) => {
+    const { draft, token } = message || {};
+    if (typeof token !== 'string' || !token || typeof draft !== 'string') return { ok: false, error: '缺少请求标识' };
+    if (!draft.trim()) return { ok: false, error: '草稿是空的' };
+    active?.abort();
+    const request = active = new AbortController();
+    const current = () => active === request && !sender.isDestroyed();
+    const stop = () => request.abort();
+    sender.once('destroyed', stop);
+    let timedOut = false, pending = '', timer, first = true;
+    const idle = setTimeout(() => { timedOut = true; stop(); }, 120000);
+    const send = (channel, data) => {
+      if (current()) sender.send('opt:' + channel, { token, ...data });
     };
-    armIdle();
+    function flush() {
+      clearTimeout(timer);
+      timer = null;
+      if (pending) send('delta', { text: pending });
+      pending = '';
+    }
 
-    active = { token, controller };
-    const sender = event.sender;
-    const isCurrent = () => active && active.token === token;
-
-    optimizeDraft({
-      draft,
-      settings,
-      signal: controller.signal,
-      onActivity: armIdle,
-      onDelta: (text) => {
-        if (isCurrent() && !sender.isDestroyed()) sender.send('opt:delta', { token, text });
+    // Acknowledge immediately. Cancellation also covers a queued settings read.
+    async function run() {
+      try {
+        const settings = await settingsStore.load();
+        request.signal.throwIfAborted();
+        const { settingsReady, optimizeDraft } = require('./api');
+        const missing = settingsReady(settings);
+        if (missing.length) throw new Error('请先在设置里填写：' + missing.join('、'));
+        const text = await optimizeDraft({
+          draft, settings, signal: request.signal,
+          onActivity: () => idle.refresh(),
+          onDelta(chunk) {
+            pending += chunk;
+            if (first) { first = false; flush(); }
+            else timer ||= setTimeout(flush, 16);
+          }
+        });
+        request.signal.throwIfAborted();
+        send('done', { text });
+      } catch (error) {
+        flush();
+        if (request.signal.aborted && !timedOut) send('aborted');
+        else send('error', { message: timedOut ? '等待接口响应超时' : error.message || '整理失败' });
+      } finally {
+        clearTimeout(timer);
+        clearTimeout(idle);
+        sender.off('destroyed', stop);
+        if (active === request) active = null;
       }
-    })
-      .then((full) => {
-        if (isCurrent() && !sender.isDestroyed()) sender.send('opt:done', { token, text: full });
-      })
-      .catch((error) => {
-        if (!isCurrent() || sender.isDestroyed()) return;
-        if (timedOut) {
-          sender.send('opt:error', { token, message: '等待接口响应超时' });
-        } else if (controller.signal.aborted) {
-          sender.send('opt:aborted', { token });
-        } else {
-          sender.send('opt:error', { token, message: error.message || '整理失败' });
-        }
-      })
-      .finally(() => {
-        clearTimeout(idleTimer);
-        if (isCurrent()) active = null;
-      });
-
+    }
+    run();
     return { ok: true };
   });
-
-  handle('opt:abort', () => {
-    active?.controller.abort();
-  });
+  handle('opt:abort', () => active?.abort());
 };

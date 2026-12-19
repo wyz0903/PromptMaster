@@ -477,7 +477,11 @@ body.is-resizing .resize-handle {
   transform: rotate(180deg);
 }
 
+.sheet[data-mode="bar"]:has(#btn-restore:not(.is-hidden)) .draft { right: 187px; }
+#btn-restore { color: var(--accent-deep); }
+#btn-connect { padding-left: 0; font-size: 11px; color: var(--accent-deep); }
 .sheet[data-mode="bar"] #btn-new,
+.sheet:has(#btn-restore:not(.is-hidden)) #btn-new,
 .sheet[data-view="settings"] #btn-new,
 .sheet[data-view="settings"] #btn-library {
   display: none;

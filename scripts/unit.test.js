@@ -345,6 +345,16 @@ test('downloadUpdate writes exe and enforces SHA256SUMS verification', async (t)
   assert.ok(progressEvents.length > 0);
   assert.deepEqual(await fs.readFile(ok.filePath), payload);
 
+  const fetchImpl = async url => url === asset.url ? new Response(payload) : new Response('missing filename');
+  const download = overrides => downloadUpdate({ asset, downloadDir: dir, currentVersion: '0.9.1', fetchImpl, ...overrides });
+  assert.equal((await download({})).ok, false);
+  assert.equal((await download({ checksumAsset })).ok, false);
+  assert.equal((await download({ asset: { ...asset, sha256: expectedSha, size: payload.length - 1 } })).ok, false);
+  assert.equal((await download({ asset: { ...asset, sha256: expectedSha, name: '../test.exe' } })).ok, false);
+  assert.equal((await download({ asset: { ...asset, sha256: expectedSha } })).verified, true);
+  assert.deepEqual(await fs.readFile(ok.filePath), payload);
+  assert.equal((await fs.readdir(dir)).some(name => name.includes('.part.')), false);
+
   const badDir = path.join(dir, 'bad');
   const bad = await downloadUpdate({
     asset,
@@ -359,4 +369,54 @@ test('downloadUpdate writes exe and enforces SHA256SUMS verification', async (t)
   assert.equal(bad.ok, false);
   assert.match(bad.error, /SHA-256/);
   assert.deepEqual(await fs.readdir(badDir), []);
+});
+
+test('distant edits retain unchanged lines and complete Unicode code points', () => {
+  const source = Array.from({length: 240}, (_, n) => '行 ' + n + ' 🚀 code\n').join('');
+  const result = source.replace('行 2 ', '行 二 ').replace('行 234 ', '行 二三四 ');
+  const pieces = diff(source, result);
+  assert.ok(pieces.filter(x => x.kind === 'span').some(x => x.text.includes('行 180 🚀')));
+  for (const [a, b] of [[source, result], ['A😀Z', 'A😁Z'], ['😀', '🌀'], ['前一行\nx', '后一行\nx']]) {
+    const parts = diff(a, b);
+    for (const p of parts) assert.equal(p.text.isWellFormed(), true);
+    assert.equal(parts.filter(x => x.kind !== 'ins').map(x => x.text).join(''), a);
+    assert.equal(parts.filter(x => x.kind !== 'del').map(x => x.text).join(''), b);
+  }
+});
+
+test('cancelling during settings load prevents sending a request', async t => {
+  const sender = new (require('node:events').EventEmitter)();
+  const handlers = {}, events = [];
+  sender.isDestroyed = () => false;
+  sender.send = (channel, data) => events.push([channel, data.token]);
+  require('../src/main/requests')((channel, cb) => { handlers[channel] = cb; });
+  const { promise, resolve } = Promise.withResolvers();
+  t.mock.method(require('../src/main/settings'), 'load', () => promise);
+  const optimize = t.mock.method(require('../src/main/api'), 'optimizeDraft', async () => 'unexpected');
+  await handlers['opt:start']({ sender }, { token: 'a', draft: 'cancel' });
+  handlers['opt:abort']();
+  resolve(settings);
+  await new Promise(setImmediate);
+  assert.equal(optimize.mock.callCount(), 0);
+  assert.deepEqual(events, [['opt:aborted', 'a']]);
+  assert.equal(sender.listenerCount('destroyed'), 0);
+});
+
+test('stream batching delivers the first chunk immediately and the complete tail on interruption', async t => {
+  const sender = new (require('node:events').EventEmitter)();
+  const handlers = {}, events = [];
+  sender.isDestroyed = () => false;
+  sender.send = (channel, data) => events.push([channel, data.text]);
+  require('../src/main/requests')((channel, cb) => { handlers[channel] = cb; });
+  t.mock.method(require('../src/main/settings'), 'load', async () => settings);
+  t.mock.method(require('../src/main/api'), 'optimizeDraft', async ({ onDelta }) => {
+    onDelta('开始');
+    assert.equal(events.length, 1);
+    for (let i = 0; i < 100; i++) onDelta('尾');
+    throw new Error('截断');
+  });
+  await handlers['opt:start']({ sender }, { token: 'a', draft: 'batch' });
+  await new Promise(setImmediate);
+  assert.deepEqual(events, [['opt:delta', '开始'], ['opt:delta', '尾'.repeat(100)], ['opt:error', undefined]]);
+  assert.equal(sender.listenerCount('destroyed'), 0);
 });

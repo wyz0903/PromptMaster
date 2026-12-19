@@ -40,6 +40,7 @@
     libraryOpen: false,
     snapshot: null,
     undo: null,
+    previous: null,
     retry: false,
     pendingBase: null,
     clearKey: false,
@@ -62,7 +63,7 @@
   };
 
   const libraryUI = window.createLibrary({
-    el, state, pm, syncHeight, append: appendToDraft, status: setStatus, close: closeLibrary
+    el, state, pm, syncHeight, append: appendToDraft, selectField, status: setStatus, close: closeLibrary
   });
   const {
     bindPreferences, setAdvancedOpen, saveSettings, applySettingsToForm, renderHotkeyStatus,
@@ -118,11 +119,8 @@
     applyMode('bar', { focus: false });
     applyView('draft', { focus: false });
 
-    if (!isConfigured(settings)) {
-      openSettings();
-    } else {
-      reportUi();
-    }
+    reportUi();
+    await pm.ready?.();
   }
 
   let pendingLayout = false;
@@ -142,6 +140,9 @@
     el('btn-view').addEventListener('click', toggleView);
     el('btn-library').addEventListener('click', toggleLibrary);
     el('btn-new').addEventListener('click', newTask);
+    el('btn-restore').onclick = restoreTask;
+    el('btn-connect').onclick = openSettings;
+    el('btn-copy-draft').onclick = copyCurrent;
     el('btn-settings').addEventListener('click', toggleSettings);
     el('btn-collapse').addEventListener('click', toggleSize);
     el('btn-suggest').addEventListener('click', togglePopover);
@@ -313,10 +314,28 @@
   }
 
   function onKeyDown(event) {
-    if (state.hotkeyCapturing || event.isComposing) return;
+    if (event.defaultPrevented || state.hotkeyCapturing || event.isComposing) return;
     const mod = event.ctrlKey || event.metaKey;
 
     if (state.libraryOpen && libraryUI.key(event)) return;
+    if (!state.settingsOpen && !state.streaming && !state.libraryOpen && state.pendingBase === null && el('comparison').classList.contains('is-hidden')) {
+      if (mod && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        openLibrary();
+        return;
+      }
+      if (mod && event.shiftKey && ['c', 't'].includes(event.key.toLowerCase())) {
+        event.preventDefault();
+        if (event.key.toLowerCase() === 'c') copyCurrent();
+        else restoreTask();
+        return;
+      }
+      if (event.target === el('draft') && event.key === 'Tab' && !mod && !state.slashRange &&
+          selectField(event.shiftKey ? -1 : 1)) {
+        event.preventDefault();
+        return;
+      }
+    }
     if (state.pendingBase !== null || !el('comparison').classList.contains('is-hidden')) {
       if (event.key === 'Escape') { event.preventDefault(); closeDialogs(); }
       return;
@@ -570,11 +589,6 @@
   function syncChrome() {
     const sheet = el('sheet');
     sheet.dataset.view = state.settingsOpen ? 'settings' : state.view;
-    el('view-label').textContent = state.settingsOpen
-      ? '设置'
-      : state.view === 'result'
-        ? '结果'
-        : '草稿';
     el('view-settings').classList.toggle('is-hidden', !state.settingsOpen);
     el('btn-settings').classList.toggle('is-active', state.settingsOpen);
     renderFooter();
@@ -582,12 +596,13 @@
   }
 
   function primaryAction() {
+    if (state.libraryOpen) return closeLibrary();
     if (state.settingsOpen) {
       saveSettings();
       return;
     }
     if (state.streaming) return;
-    if (state.view === 'result') copyResult();
+    if (state.view === 'result' || !isConfigured(state.settings)) copyCurrent();
     else startOptimize();
   }
 
@@ -600,6 +615,7 @@
   function hasFooter() {
     return !state.settingsOpen
       && (state.streaming
+        || !isConfigured(state.settings)
         || !!state.statusText
         || state.view === 'result'
         || !!el('result').value.trim());
@@ -610,6 +626,15 @@
     const isResult = state.view === 'result';
     const hasResult = !!el('result').value.trim();
     const primary = el('btn-primary');
+    const local = !isConfigured(state.settings);
+    const empty = !hasResult && !el('draft').value;
+    el('btn-restore').classList.toggle('is-hidden', !empty || !state.previous || state.settingsOpen || state.libraryOpen || busy);
+    el('btn-connect').classList.toggle('is-hidden', !local || busy || !!state.statusText);
+    el('btn-copy-draft').classList.toggle('is-hidden', local || busy || isResult || !el('draft').value.trim());
+    el('draft').placeholder = local ? '写草稿，/ 查词 · 本地' : '写草稿，/ 查词';
+    if (!state.update?.hasUpdate) el('btn-settings').title = local ? '设置模型以启用 AI 整理' : '设置';
+    el('sheet').classList.toggle('library-open', state.libraryOpen);
+    el('view-label').textContent = state.libraryOpen ? '词库' : state.settingsOpen ? '设置' : isResult ? '结果' : '草稿';
     el('btn-library').disabled = busy;
     const available = !state.settingsOpen && !busy;
     el('btn-undo').classList.toggle('is-hidden', !available || !state.undo);
@@ -628,9 +653,15 @@
       el('btn-view').classList.add('is-hidden');
       el('btn-suggest').classList.add('is-hidden');
     } else if (!busy) {
-      primary.textContent = isResult ? '复制' : '整理';
-      primary.disabled = state.libraryOpen || (isResult ? !hasResult : !el('draft').value.trim());
-      primary.title = isResult
+      if (state.libraryOpen) {
+        primary.textContent = '返回';
+        primary.title = '返回草稿（Esc）';
+        primary.disabled = false;
+        return;
+      }
+      primary.textContent = isResult || local ? '复制' : '整理';
+      primary.disabled = isResult ? !hasResult : !el('draft').value.trim();
+      primary.title = isResult || local
         ? '复制并收起（Ctrl+Enter）'
         : state.mode === 'bar'
           ? '整理草稿（Enter）'
@@ -714,6 +745,8 @@
       return Math.max(220, 43 + (h || 232));
     }
 
+    if (state.libraryOpen) return el('library-popover').offsetHeight + 60;
+
     const isResult = state.view === 'result';
     const editor = isResult ? el('result') : el('draft');
     const rawHeight = measureEditorHeight(editor, isResult);
@@ -729,10 +762,6 @@
     }
     if (!el('comparison').classList.contains('is-hidden')) sheetHeight = Math.max(sheetHeight, 100 + el('comparison').offsetHeight);
     if (state.pendingBase !== null) sheetHeight = Math.max(sheetHeight, 202);
-    if (state.libraryOpen) {
-      const lib = el('library-popover');
-      sheetHeight = Math.max(sheetHeight, 56 + lib.offsetHeight + 16);
-    }
     if (state.slashRange && !el('slash-menu').classList.contains('is-hidden')) {
       const slash = el('slash-menu');
       sheetHeight = Math.max(sheetHeight, 56 + slash.offsetHeight + 48);
@@ -787,7 +816,7 @@
   }
 
   function maybeExpandFromOverflow() {
-    if (state.mode !== 'bar' || state.settingsOpen || state.view !== 'draft' || state.streaming) return;
+    if (state.mode !== 'bar' || state.settingsOpen || state.view !== 'draft' || state.streaming || state.libraryOpen) return;
     const node = el('draft');
     if (!node.value) return;
     const overflow = node.scrollWidth > node.clientWidth + 1;
@@ -846,6 +875,20 @@
     renderFooter();
     syncHeight();
     reportUi();
+    return draft.value.length - text.length;
+  }
+
+  function selectField(direction = 1, from) {
+    const draft = el('draft');
+    if (!draft.value.includes('{{')) return false;
+    const fields = [...draft.value.matchAll(/\{\{[^{}\n]{1,60}\}\}/g)];
+    const next = direction > 0
+      ? fields.find(m => m.index >= (from ?? draft.selectionEnd))
+      : fields.findLast(m => m.index + m[0].length <= draft.selectionStart);
+    if (!next) return false;
+    draft.focus({ preventScroll: true });
+    draft.setSelectionRange(next.index, next.index + next[0].length);
+    return true;
   }
 
   function slashValid() {
@@ -935,6 +978,7 @@
     closeSlashMenu();
     draft.focus({ preventScroll: true });
     draft.setSelectionRange(nextPos, nextPos);
+    if (item.insert.includes('{{')) selectField(1, before.length);
     renderFooter();
     syncHeight();
     reportUi();
@@ -1063,11 +1107,15 @@
     if (!el('comparison').classList.contains('is-hidden')) return closeDialogs();
     closeLibrary();
     closePopover();
+    const counts = { del: 0, ins: 0 };
     const nodes = window.PMText.diff(state.snapshot.draft, el('result').value).map(part => {
+      if (part.kind !== 'span') counts[part.kind] += Array.from(part.text).length;
       const node = document.createElement(part.kind);
       node.textContent = part.text;
       return node;
     });
+    el('removed').textContent = '删去 ' + counts.del;
+    el('added').textContent = '新增 ' + counts.ins;
     el('changes').replaceChildren(...nodes);
     el('comparison').classList.remove('is-hidden');
     el('changes').scrollTop = 0;
@@ -1220,15 +1268,17 @@
     const [body, suggestionsTail, termsTail] = window.PMText.splitResponse(state.fullText, state.markers, final);
     const area = el('result');
     if (area.value !== body) {
+      const follow = area.scrollHeight - area.clientHeight - area.scrollTop < 32;
+      const top = area.scrollTop;
       area.value = body;
       syncHeight();
-      area.scrollTop = area.scrollHeight;
+      area.scrollTop = follow ? area.scrollHeight : top;
     }
     if (!final) return;
     state.suggestions = parseSuggestions(suggestionsTail);
     state.terms = parseTerms(termsTail);
 
-    if (final) renderSuggestions();
+    renderSuggestions();
   }
 
   function parseTerms(tail) {
@@ -1336,8 +1386,9 @@
     pm.abort();
   }
 
-  async function copyResult() {
-    const text = el('result').value.trim();
+  async function copyCurrent() {
+    if (state.streaming || state.settingsOpen || state.libraryOpen) return;
+    const text = el(state.view).value.trim();
     if (!text) {
       setStatus('没有可复制的内容');
       return;
@@ -1352,8 +1403,20 @@
     }
   }
 
+  function restoreTask() {
+    if (!state.previous || state.streaming || state.libraryOpen || state.settingsOpen || el('draft').value || el('result').value) return;
+    state.undo = state.previous;
+    state.previous = null;
+    undo();
+    if (state.mode === 'bar' && !canUseBar()) expandToPanel();
+  }
+
   function newTask() {
-    if (state.settingsOpen) return;
+    if (state.settingsOpen || state.libraryOpen) return;
+    if (el('draft').value || el('result').value) {
+      state.previous = captureTask();
+      if (!state.previous.result) state.previous.view = 'draft';
+    }
     if (state.streaming) pm.abort();
 
     state.streaming = false;

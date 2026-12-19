@@ -1,6 +1,5 @@
 'use strict';
 
-const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
@@ -67,7 +66,7 @@ function isAllowedGithubUrl(rawUrl) {
   } catch {
     return false;
   }
-  if (url.protocol !== 'https:' || url.username || url.password) return false;
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
   const host = url.hostname.toLowerCase();
   return host === 'github.com'
     || host === 'api.github.com'
@@ -132,6 +131,7 @@ function pickAssets(rawAssets) {
     ? {
         name: path.basename(preferredExe.name),
         url: preferredExe.browser_download_url,
+        sha256: /^sha256:[a-f0-9]{64}$/i.test(preferredExe.digest) ? preferredExe.digest.slice(7).toLowerCase() : null,
         size: Number.isFinite(preferredExe.size) && preferredExe.size > 0 ? preferredExe.size : 0
       }
     : null;
@@ -182,21 +182,10 @@ function buildHeaders(currentVersion, accept) {
   };
 }
 
-async function fetchWithTimeout(fetchImpl, url, options, timeoutMs) {
-  const controller = new AbortController();
-  const external = options.signal;
-  const onAbort = () => controller.abort();
-  if (external) {
-    if (external.aborted) controller.abort();
-    else external.addEventListener('abort', onAbort, { once: true });
-  }
-  const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
-  try {
-    return await fetchImpl(url, { ...options, signal: controller.signal });
-  } finally {
-    if (timer) clearTimeout(timer);
-    if (external) external.removeEventListener('abort', onAbort);
-  }
+function fetchWithTimeout(fetchImpl, url, options, timeoutMs) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  return fetchImpl(url, { ...options, signal });
 }
 
 async function checkForUpdates({
@@ -219,7 +208,7 @@ async function checkForUpdates({
       timeoutMs
     );
   } catch (error) {
-    if (error && error.name === 'AbortError') {
+    if (['TimeoutError', 'AbortError'].includes(error?.name)) {
       return { ok: false, error: '检查更新超时，请稍后再试' };
     }
     return { ok: false, error: '网络连接失败，请稍后再试' };
@@ -243,34 +232,6 @@ async function checkForUpdates({
   }
 
   return parseReleasePayload(payload, currentVersion);
-}
-
-async function writeChunk(stream, chunk) {
-  if (stream.write(chunk)) return;
-  await new Promise((resolve, reject) => {
-    const onDrain = () => { cleanup(); resolve(); };
-    const onError = (err) => { cleanup(); reject(err); };
-    const cleanup = () => {
-      stream.removeListener('drain', onDrain);
-      stream.removeListener('error', onError);
-    };
-    stream.once('drain', onDrain);
-    stream.once('error', onError);
-  });
-}
-
-async function finishStream(stream) {
-  await new Promise((resolve, reject) => {
-    const onFinish = () => { cleanup(); resolve(); };
-    const onError = (err) => { cleanup(); reject(err); };
-    const cleanup = () => {
-      stream.removeListener('finish', onFinish);
-      stream.removeListener('error', onError);
-    };
-    stream.once('finish', onFinish);
-    stream.once('error', onError);
-    stream.end();
-  });
 }
 
 async function moveToDestination(partPath, downloadDir, safeName) {
@@ -312,14 +273,14 @@ async function downloadUpdate({
     return { ok: false, error: '下载地址不受信任' };
   }
   const safeName = path.basename(asset.name);
-  if (!/\.exe$/i.test(safeName) || /[<>:"/\\|?*]/.test(safeName)) {
+  if (safeName !== asset.name || !/^PromptMaster-[\w.-]+\.exe$/i.test(safeName)) {
     return { ok: false, error: '安装包文件名无效' };
   }
   if (!downloadDir) {
     return { ok: false, error: '无法定位下载目录' };
   }
 
-  let expectedHash = null;
+  let expectedHash = asset.sha256;
   if (checksumAsset && checksumAsset.url) {
     if (!isAllowedGithubUrl(checksumAsset.url)) {
       return { ok: false, error: '校验文件地址不受信任' };
@@ -334,22 +295,25 @@ async function downloadUpdate({
       if (!sumRes.ok) {
         return { ok: false, error: `校验文件下载失败（HTTP ${sumRes.status}）` };
       }
-      expectedHash = parseSha256Sums(await sumRes.text(), safeName);
+      const hash = parseSha256Sums(await sumRes.text(), safeName);
+      if (!hash || (expectedHash && hash !== expectedHash)) return { ok: false, error: '发布文件的 SHA-256 信息不一致' };
+      expectedHash = hash;
     } catch (error) {
-      if (error && error.name === 'AbortError') return { ok: false, error: '已取消下载' };
+      if (['TimeoutError', 'AbortError'].includes(error?.name)) return { ok: false, error: '已取消下载' };
       return { ok: false, error: '校验文件下载失败，请稍后再试' };
     }
   }
 
+  if (!expectedHash) return { ok: false, error: '缺少 SHA-256 校验信息，请前往发布页查看' };
   let response;
   try {
-    response = await fetchImpl(asset.url, {
+    response = await fetchWithTimeout(fetchImpl, asset.url, {
       method: 'GET',
       headers: buildHeaders(currentVersion, 'application/octet-stream'),
       signal
-    });
+    }, 15 * 60 * 1000);
   } catch (error) {
-    if (error && error.name === 'AbortError') return { ok: false, error: '已取消下载' };
+    if (['TimeoutError', 'AbortError'].includes(error?.name)) return { ok: false, error: '已取消下载' };
     return { ok: false, error: '下载失败，请检查网络后重试' };
   }
 
@@ -357,40 +321,33 @@ async function downloadUpdate({
     return { ok: false, error: `下载失败（HTTP ${response.status}）` };
   }
 
-  const headerLength = Number(response.headers?.get('content-length'));
-  const total = Number.isFinite(headerLength) && headerLength > 0
-    ? headerLength
-    : (Number.isFinite(asset.size) && asset.size > 0 ? asset.size : 0);
-
-  await fsp.mkdir(downloadDir, { recursive: true });
+  const total = asset.size || Number(response.headers?.get('content-length')) || 0;
   const partPath = path.join(downloadDir, `${safeName}.part.${process.pid}.${Date.now()}`);
   const hash = createHash('sha256');
-  const stream = fs.createWriteStream(partPath);
   let received = 0;
   let lastEmit = 0;
 
   try {
+    await fsp.mkdir(downloadDir, { recursive: true });
     onProgress({ received: 0, total, percent: total ? 0 : null, phase: 'downloading' });
-    for await (const chunk of response.body) {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      hash.update(buf);
-      await writeChunk(stream, buf);
-      received += buf.length;
-      const now = Date.now();
-      if (now - lastEmit >= 120 || (total && received >= total)) {
-        lastEmit = now;
-        const percent = total ? Math.min(100, Math.round((received / total) * 100)) : null;
-        onProgress({ received, total, percent, phase: 'downloading' });
+    async function* chunks() {
+      for await (const chunk of response.body) {
+        hash.update(chunk);
+        received += chunk.length;
+        if (total && received > total) throw new Error('安装包大小与发布信息不符');
+        const now = Date.now();
+        if (now - lastEmit >= 120 || received === total) {
+          lastEmit = now;
+          const percent = total ? Math.round(received / total * 100) : null;
+          onProgress({ received, total, percent, phase: 'downloading' });
+        }
+        yield chunk;
       }
     }
-    await finishStream(stream);
-
-    if (expectedHash) {
-      onProgress({ received, total: total || received, percent: 100, phase: 'verifying' });
-    }
-
+    await fsp.writeFile(partPath, chunks(), { flag: 'wx', signal });
+    onProgress({ received, total: total || received, percent: 100, phase: 'verifying' });
     const actualHash = hash.digest('hex');
-    if (expectedHash && actualHash !== expectedHash) {
+    if (actualHash !== expectedHash || (total && received !== total)) {
       await fsp.rm(partPath, { force: true }).catch(() => {});
       return { ok: false, error: '安装包 SHA-256 校验失败，已删除异常文件' };
     }
@@ -400,13 +357,12 @@ async function downloadUpdate({
       ok: true,
       filePath: finalPath,
       sha256: actualHash,
-      verified: !!expectedHash,
+      verified: true,
       size: received
     };
   } catch (error) {
-    stream.destroy();
     await fsp.rm(partPath, { force: true }).catch(() => {});
-    if (error && error.name === 'AbortError') return { ok: false, error: '已取消下载' };
+    if (['TimeoutError', 'AbortError'].includes(error?.name)) return { ok: false, error: '已取消下载' };
     return { ok: false, error: (error && error.message) || '写入更新包失败' };
   }
 }

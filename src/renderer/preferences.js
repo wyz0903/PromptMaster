@@ -246,13 +246,13 @@ window.createPreferences = function ({
   function renderUpdateState(update) {
     const info = update || state.update || {
       status: 'idle',
-      currentVersion: (state.meta && state.meta.version) || '0.9.1',
+      currentVersion: state.meta?.version || '',
       hasUpdate: false
     };
     state.update = info;
 
-    const currentVersion = info.currentVersion || (state.meta && state.meta.version) || '0.9.1';
-    el('app-version').textContent = `v${currentVersion}`;
+    const currentVersion = info.currentVersion || state.meta?.version || '';
+    el('app-version').textContent = currentVersion ? `v${currentVersion}` : '—';
 
     const settingsBtn = el('btn-settings');
     const hasNew = !!info.hasUpdate && !!info.latestVersion;
@@ -284,7 +284,7 @@ window.createPreferences = function ({
       }
       statusKind = 'accent';
     } else if (info.status === 'downloaded') {
-      statusText = info.verified ? '已下载 · SHA-256 已校验' : '已下载到“下载”目录';
+      statusText = '已下载 · SHA-256 已校验';
       statusKind = 'accent';
     } else if (hasNew) {
       statusText = info.error ? info.error : `发现新版本 v${info.latestVersion}`;

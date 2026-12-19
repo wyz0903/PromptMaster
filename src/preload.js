@@ -11,6 +11,7 @@ function subscribe(channel) {
 }
 
 const bridge = {
+  ready: () => ipcRenderer.invoke('panel:ready'),
   meta: () => ipcRenderer.invoke('app:meta'),
   personal: (action) => ipcRenderer.invoke('library:personal', action),
   readForSummon: (token) => ipcRenderer.invoke('clipboard:load', token),
@@ -32,6 +33,7 @@ const bridge = {
   panelDragEnd: () => ipcRenderer.invoke('panel:drag-end'),
   panelResizeStart: (edge) => ipcRenderer.invoke('panel:resize-start', edge),
   panelResizeEnd: () => ipcRenderer.invoke('panel:resize-end'),
+  ballOpen: () => ipcRenderer.invoke('ball:open'),
   ballDragStart: () => ipcRenderer.invoke('ball:drag-start'),
   ballDragEnd: (activate) => ipcRenderer.invoke('ball:drag-end', activate),
   ballMenu: () => ipcRenderer.invoke('ball:menu'),

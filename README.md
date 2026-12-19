@@ -1,27 +1,29 @@
-# PromptMaster 0.10.0
+# PromptMaster
 
-Windows x64 悬浮提示词整理工具。按 **Alt+P** 或点击悬浮球唤起，写下草稿，整理后检查差异、按需补充，一键复制并收起。采用 Master 系列统一的清冷石板风视觉语言与朱砂红主题色，支持浅色、深色与跟随系统主题切换。
+在 Windows 上按 **Alt+P** 或点击悬浮球唤起草稿。输入 `/` 选用常用词条，或按 **Ctrl+K** 打开完整词库。没有 API Key 时也可以编辑、组合和复制草稿。配置模型后可整理文字、对比修改、补充细节。
 
 开源仓库：[wyz0903/PromptMaster](https://github.com/wyz0903/PromptMaster) · MIT License
 
 ## 安装和升级
 
-下载并运行 Windows 64 位安装程序 `PromptMaster-0.10.0-win-x64-setup.exe`（默认安装至当前用户目录 `%LOCALAPPDATA%\Programs\PromptMaster`，支持自定义安装路径，无需管理员权限）。升级时直接运行新版安装程序覆盖安装，会自动保留既有配置与个人词库。
+下载并运行 [Windows 64 位安装程序](https://github.com/wyz0903/PromptMaster/releases/latest)（默认安装至当前用户目录 `%LOCALAPPDATA%\Programs\PromptMaster`，支持自定义安装路径，无需管理员权限）。升级时直接运行新版安装程序覆盖安装，会自动保留既有配置与个人词库。
 
-支持应用内检查更新：启动后会自动静默检查 [GitHub Releases](https://github.com/wyz0903/PromptMaster/releases)（离线不弹窗报错），也可通过托盘菜单或设置面板中的「检查更新」手动查询；发现新版本后可直接下载安装程序 `.exe` 到「下载」目录（存在 `SHA256SUMS.txt` 或 `.sha256` 时自动校验 SHA-256）并在资源管理器中定位，或前往发布页查看完整说明。
+可通过托盘菜单或设置面板检查更新。程序启动后也会静默检查 [GitHub Releases](https://github.com/wyz0903/PromptMaster/releases)。下载后自动核对文件大小和 SHA-256，验证通过后才放入下载目录。
 
-首次打开在设置中填写 API Key。默认使用 DeepSeek 官方的 `deepseek-flash`。也可以展开高级选项使用兼容 Chat Completions 的服务。远端地址使用 HTTPS，回环地址支持 HTTP。切换服务来源时应重新填写对应密钥。测试连接会向所选服务发送一条简短的测试消息，可能产生服务费用。
+需要 AI 整理时，在设置中填写 API Key。默认使用 DeepSeek 官方的 `deepseek-flash`。也可以展开高级选项使用兼容 Chat Completions 的服务。远端地址使用 HTTPS，回环地址支持 HTTP。切换服务来源时应重新填写对应密钥。测试连接会向所选服务发送一条简短的测试消息，可能产生服务费用。
 
 | 操作 | 用法 |
 | --- | --- |
 | 唤起或隐藏 | 默认 Alt+P，可在设置录制其他组合 |
-| 单行整理 | Enter。Shift+Enter 展开并换行 |
+| 单行操作 | Enter 整理，未配置模型时复制。Shift+Enter 展开并换行 |
+| 本地复制 | Ctrl+Shift+C 复制当前草稿或结果，无需调用模型 |
+| 模板填空 | 在自定义词条里写 `请将 {{原文}} 改写成适合 {{读者}} 的摘要`，插入后用 Tab 或 Shift+Tab 切换空位 |
 | 展开后整理、复制结果、保存设置 | Ctrl+Enter |
 | 快速查词 | 输入 `/审稿`、`/消融` 或 `/grid`，用方向键选词，Enter 或 Tab 插入 |
-| 多选词条 | 点击书本图标，点选多条后按 Ctrl+Enter 或点击“加入草稿” |
+| 多选词条 | Ctrl+K 打开词库，方向键定位，按空格选择。选好后按 Ctrl+Enter 或点击“加入草稿” |
 | 个人词库 | 星标收藏，最近保留 30 条使用记录。“＋ 自定义”创建词条，在“我的”中选择并编辑或删除 |
 | 撤销和对比 | 对比显示本次提交的草稿与当前结果的差异。撤销恢复上一次整理前的草稿及结果 |
-| 新任务 | Ctrl+N 清空当前任务及单步撤销记录 |
+| 新任务 | Ctrl+N 清空当前任务。草稿和结果均为空时，按 Ctrl+Shift+T 恢复上个任务。只在内存中保留上一个任务，退出即清除 |
 | 退出浮层 | Esc 先关菜单或设置，再收起面板 |
 
 **快速模式**关闭 DeepSeek 思考，**深度模式**开启思考。第三方端点沿用服务自身配置。耗时和效果取决于实际接口、模型与任务。

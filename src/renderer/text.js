@@ -12,7 +12,16 @@
 
   function splitResponse(raw, pair, final) {
     const [tips, terms] = pair;
-    const lines = raw.replace(/\r\n?/g, '\n').split('\n');
+    if (raw.includes('\r')) raw = raw.replace(/\r\n?/g, '\n');
+    if (!raw.includes(tips) && !raw.includes(terms)) {
+      if (!final) {
+        const line = raw.lastIndexOf('\n');
+        const last = raw.slice(line + 1).trim();
+        if (last && (tips.startsWith(last) || terms.startsWith(last))) raw = line < 0 ? '' : raw.slice(0, line);
+      }
+      return [final ? raw.trim() : raw.trimStart(), '', ''];
+    }
+    const lines = raw.split('\n');
     if (!final) {
       const last = lines.at(-1).trim();
       if (last && pair.some(m => m.startsWith(last) && m !== last)) lines.pop();
@@ -29,37 +38,65 @@
   }
 
   function diff(before, after) {
-    // Bound work for large pasted documents, preserving the unchanged ends.
-    const a = Array.from(before), b = Array.from(after);
-    let start = 0, end = 0;
-    while (start < a.length && a[start] === b[start]) start++;
-    while (end < Math.min(a.length, b.length) - start && a.at(-end - 1) === b.at(-end - 1)) end++;
-    const x = a.slice(start, a.length - end), y = b.slice(start, b.length - end);
     const out = [];
+    let budget = 1000000;
     function add(kind, text) {
       if (!text) return;
       if (out.at(-1)?.kind === kind) out.at(-1).text += text;
       else out.push({ kind, text });
     }
-    add('span', a.slice(0, start).join(''));
-    if (!x.length || !y.length || x.length * y.length > 1000000 || x.length + y.length > 8000) {
-      add('del', x.join(''));
-      add('ins', y.join(''));
-    } else {
-      const dp = Array.from({ length: x.length + 1 }, () => new Uint16Array(y.length + 1));
-      for (let i = x.length - 1; i >= 0; i--) {
-        for (let j = y.length - 1; j >= 0; j--) {
-          dp[i][j] = x[i] === y[j] ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    function compare(a, b, lines) {
+      if (a === b) return add('span', a);
+      const min = Math.min(a.length, b.length);
+      let start = 0, end = 0;
+      while (start < min && a.charCodeAt(start) === b.charCodeAt(start)) start++;
+      if (start && /[\uD800-\uDBFF]/.test(a[start - 1])) start--;
+      while (end < min - start && a.charCodeAt(a.length - 1 - end) === b.charCodeAt(b.length - 1 - end)) end++;
+      if (end && /[\uDC00-\uDFFF]/.test(a.at(-end))) end--;
+      add('span', a.slice(0, start));
+      const left = a.slice(start, a.length - end), right = b.slice(start, b.length - end);
+      const area = left.length * right.length;
+      if (area && area <= budget && left.length + right.length <= 8000) {
+        budget -= area;
+        const x = Array.from(left), y = Array.from(right);
+        const w = y.length + 1;
+        const dp = new Uint16Array((x.length + 1) * w);
+        for (let i = x.length - 1; i >= 0; i--) {
+          for (let j = y.length - 1; j >= 0; j--) {
+            const k = i * w + j;
+            dp[k] = x[i] === y[j] ? 1 + dp[k + w + 1] : Math.max(dp[k + w], dp[k + 1]);
+          }
         }
+        let i = 0, j = 0;
+        while (i < x.length || j < y.length) {
+          const k = i * w + j;
+          if (x[i] === y[j]) { add('span', x[i++]); j++; }
+          else if (j === y.length || (i < x.length && dp[k + w] >= dp[k + 1])) add('del', x[i++]);
+          else add('ins', y[j++]);
+        }
+      } else if (lines && area && left.includes('\n') && right.includes('\n') && left.length + right.length < 500000) {
+        // Match intact lines, then spend the remaining character budget only on edited runs.
+        const positions = new Map();
+        for (const m of right.matchAll(/[^\n]*\n/g)) {
+          positions.set(m[0], positions.has(m[0]) ? -1 : m.index);
+        }
+        let i = 0, j = 0;
+        for (const m of left.matchAll(/[^\n]*\n/g)) {
+          const at = positions.get(m[0]);
+          if (at === undefined || at < j || !m[0].trim()) continue;
+          compare(left.slice(i, m.index), right.slice(j, at), false);
+          add('span', m[0]);
+          i = m.index + m[0].length;
+          j = at + m[0].length;
+        }
+        compare(left.slice(i), right.slice(j), false);
+      } else {
+        add('del', left);
+        add('ins', right);
       }
-      let i = 0, j = 0;
-      while (i < x.length || j < y.length) {
-        if (x[i] === y[j]) { add('span', x[i++]); j++; }
-        else if (j === y.length || (i < x.length && dp[i+1][j] >= dp[i][j+1])) add('del', x[i++]);
-        else add('ins', y[j++]);
-      }
+      if (end) add('span', a.slice(-end));
     }
-    add('span', a.slice(a.length - end).join(''));
+    compare(before, after, true);
     return out;
   }
 

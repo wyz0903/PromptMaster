@@ -1,7 +1,7 @@
 {
   "name": "promptmaster",
   "productName": "PromptMaster",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
   "license": "MIT",
   "repository": "https://github.com/wyz0903/PromptMaster",
@@ -30,7 +30,9 @@
     },
     "files": [
       "src/**/*",
-      "assets/**/*",
+      "!src/renderer/preview.js",
+      "assets/icon.ico",
+      "LICENSE",
       "package.json"
     ],
     "win": {

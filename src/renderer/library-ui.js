@@ -1,9 +1,11 @@
 'use strict';
 
-window.createLibrary = function ({ el, state, pm, syncHeight, append, status, close }) {
+window.createLibrary = function ({ el, state, pm, syncHeight, append, selectField, status, close }) {
   let domains = [];
   let personal = { favorites: [], recent: [], custom: [] };
   let items = [];
+  const byId = new Map();
+  const normalize = text => text.normalize('NFKC').toLowerCase();
   let section = 'dev';
   let group = '';
   let preview = null;
@@ -16,26 +18,36 @@ window.createLibrary = function ({ el, state, pm, syncHeight, append, status, cl
   const hidden = (node, off) => node.classList.toggle('is-hidden', off);
 
   function index() {
-    items = [...domains, { id: 'custom', name: '我的', groups: [{ id: '', name: '自定义', items: personal.custom }] }]
-      .flatMap(d => d.groups.flatMap(g => g.items.map(i => ({
-        ...i, domain: d.id, group: g.id, groupName: g.name,
-        key: [i.label, i.hint, ...(i.tags || []), g.name, d.name, i.insert].join(' ').toLowerCase()
-      }))));
+    byId.clear();
+    const custom = { id: 'custom', name: '我的', groups: [{ id: '', name: '自定义', items: personal.custom }] };
+    for (const d of [...domains, custom]) {
+      for (const g of d.groups) for (const i of g.items) {
+        byId.set(i.id, {
+          ...i, domain: d.id, group: g.id, groupName: g.name, title: normalize(i.label),
+          key: normalize([i.label, i.hint, ...(i.tags || []), g.name, d.name, i.insert].join(' '))
+        });
+      }
+    }
+    items = [...byId.values()];
   }
   function matches(input) {
-    const words = input.trim().toLowerCase().split(/\s+/);
-    const score = i => {
-      const label = i.label.toLowerCase();
-      const rank = personal.recent.indexOf(i.id);
-      return (label === words[0] ? 500 : label.startsWith(words[0]) ? 200 : label.includes(words[0]) ? 100 : 0)
-        + (personal.favorites.includes(i.id) ? 50 : 0) + (rank < 0 ? 0 : 30 - rank);
-    };
-    return items.filter(i => words.every(q => i.key.includes(q))).sort((a, b) => score(b) - score(a));
+    const words = normalize(input.trim()).split(/\s+/);
+    const favorite = new Set(personal.favorites);
+    const recent = new Map(personal.recent.map((id, rank) => [id, 30 - rank]));
+    const found = [];
+    for (const item of items) {
+      if (!words.every(word => item.key.includes(word))) continue;
+      const label = item.title;
+      const score = (label === words[0] ? 500 : label.startsWith(words[0]) ? 200 : label.includes(words[0]) ? 100 : 0)
+        + (favorite.has(item.id) ? 50 : 0) + (recent.get(item.id) || 0);
+      found.push({ item, score });
+    }
+    return found.sort((a, b) => b.score - a.score).map(result => result.item);
   }
   async function change(action) {
     try {
       personal = await pm.personal(action);
-      index();
+      if (action.type === 'save' || action.type === 'delete') index();
       return true;
     } catch (err) {
       const message = err.message.split('Error: ').pop();
@@ -72,9 +84,12 @@ window.createLibrary = function ({ el, state, pm, syncHeight, append, status, cl
     el('lib-apply').disabled = !selected.size;
     el('lib-apply').textContent = selected.size ? '加入草稿 · ' + selected.size : '加入草稿';
     hidden(el('lib-reset'), !selected.size);
-    el('lib-info').textContent = selected.size ? '按点选顺序加入' : '点选可多选';
+    el('lib-info').textContent = selected.size ? '按序组合' : list.querySelectorAll('.lib-card').length + ' 条 · 可多选';
+    const order = new Map([...selected].map((id, i) => [id, i + 1]));
     for (const card of list.querySelectorAll('.lib-card')) {
-      if (card.dataset.id) card.setAttribute('aria-pressed', String(selected.has(card.dataset.id)));
+      const n = order.get(card.dataset.id);
+      card.setAttribute('aria-pressed', String(!!n));
+      card.firstElementChild.dataset.order = n || '';
     }
   }
   function render(keep) {
@@ -100,7 +115,7 @@ window.createLibrary = function ({ el, state, pm, syncHeight, append, status, cl
     let values;
     if (q) values = matches(q);
     else if (section === 'recent' || section === 'favorites') {
-      values = personal[section].map(id => items.find(i => i.id === id)).filter(Boolean);
+      values = personal[section].map(id => byId.get(id)).filter(Boolean);
     } else values = items.filter(i => i.domain === section && (!group || i.group === group));
     const scroll = list.scrollTop;
     const frag = document.createDocumentFragment();
@@ -123,7 +138,7 @@ window.createLibrary = function ({ el, state, pm, syncHeight, append, status, cl
       hint.textContent = i.hint;
       card.append(label, hint);
       card.onfocus = () => show(i);
-      card.onpointerenter = () => { if (!selected.size && section !== 'custom') show(i); };
+      card.onpointerenter = () => { if (!selected.size && section !== 'custom' && !list.contains(document.activeElement)) show(i); };
       const starred = personal.favorites.includes(i.id);
       const star = button(entry, starred ? '★' : '☆', 'lib-card-favorite', starred, async () => {
         if (await change({ type: 'favorite', id: i.id })) render(i.id);
@@ -135,7 +150,8 @@ window.createLibrary = function ({ el, state, pm, syncHeight, append, status, cl
     if (!values.length) {
       const empty = document.createElement('div');
       empty.className = 'lib-empty';
-      empty.textContent = q ? '没有匹配的词条' : '此分区还没有内容';
+      empty.textContent = q ? '换个关键词，或用空格分隔多个词' : section === 'favorites' ? '点击词条上的 ☆ 加入收藏' :
+        section === 'custom' ? '选择「＋ 自定义」创建常用模板' : '用过的词条会出现在这里';
       list.append(empty);
     }
     list.scrollTop = keep ? scroll : 0;
@@ -166,12 +182,13 @@ window.createLibrary = function ({ el, state, pm, syncHeight, append, status, cl
   function apply() {
     if (!selected.size || state.streaming) return;
     const ids = [...selected];
-    const chosen = ids.map(id => items.find(i => i.id === id)).filter(Boolean);
+    const chosen = ids.map(id => byId.get(id)).filter(Boolean);
     if (!chosen.length) return;
-    append(chosen.map(i => i.insert).join(chosen.some(i => i.insert.includes('\n')) ? '\n' : '；'));
+    const start = append(chosen.map(i => i.insert).join(chosen.some(i => i.insert.includes('\n')) ? '\n' : '；'));
     close();
     status('已加入 ' + chosen.length + ' 条');
     el('draft').focus({ preventScroll: true });
+    selectField(1, start);
     used(chosen.map(i => i.id));
   }
   el('lib-apply').onclick = apply;
@@ -199,7 +216,18 @@ window.createLibrary = function ({ el, state, pm, syncHeight, append, status, cl
     if (!saved) return;
     section = 'custom'; group = ''; search.value = ''; browse();
   };
-  search.oninput = () => render();
+  search.oninput = e => { if (!e.isComposing) render(); };
+  list.onkeydown = event => {
+    if (event.isComposing || !event.target.matches('.lib-card')) return;
+    const cards = [...list.querySelectorAll('.lib-card')];
+    const columns = getComputedStyle(list).gridTemplateColumns.split(' ').length;
+    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowUp: -columns, ArrowDown: columns }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const index = cards.indexOf(event.target) + step;
+    if (index < 0) search.focus();
+    else cards[index]?.focus();
+  };
   search.onkeydown = event => {
     if (event.isComposing) return;
     if (event.key === 'ArrowDown' || (event.key === 'Enter' && !event.ctrlKey)) {
@@ -219,6 +247,13 @@ window.createLibrary = function ({ el, state, pm, syncHeight, append, status, cl
     focus() { if (form.classList.contains('is-hidden')) search.focus({ preventScroll: true }); },
     key(e) {
       const editing = !form.classList.contains('is-hidden');
+      if (e.key === 'Escape' && !editing && search.value) {
+        e.preventDefault();
+        search.value = '';
+        render();
+        search.focus();
+        return true;
+      }
       if (e.key === 'Escape' && editing) { e.preventDefault(); browse(); return true; }
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();

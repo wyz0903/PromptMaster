@@ -17,6 +17,9 @@
     window.pm.ballDragEnd(activate);
   }
 
+  ball.addEventListener('click', event => {
+    if (event.detail === 0) window.pm.ballOpen();
+  });
   ball.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
     event.preventDefault();

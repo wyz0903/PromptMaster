@@ -28,7 +28,7 @@ window.createMockBridge = function (defaultSettings) {
     const personal = { custom: [], favorites: [], recent: [] };
     let updateState = {
       status: 'idle',
-      currentVersion: '0.9.1',
+      currentVersion: window.PMPreviewVersion,
       latestVersion: null,
       hasUpdate: false,
       releaseUrl: 'https://github.com/wyz0903/PromptMaster/releases',
@@ -41,7 +41,7 @@ window.createMockBridge = function (defaultSettings) {
       error: ''
     };
     const bridge = {
-      meta: async () => ({ hotkeyOk: true, resolvedTheme: 'light', systemTheme: 'light', version: '0.9.1', update: { ...updateState } }),
+      meta: async () => ({ hotkeyOk: true, resolvedTheme: 'light', systemTheme: 'light', version: window.PMPreviewVersion, update: { ...updateState } }),
       loadLibrary: async () => window.PMPreviewItems || [],
       readForSummon: async () => '',
       personal: async action => {
@@ -115,7 +115,7 @@ window.createMockBridge = function (defaultSettings) {
       getUpdateState: async () => ({ ...updateState }),
       checkUpdate: async () => {
         await delay(300);
-        updateState = { ...updateState, status: 'latest', latestVersion: '0.9.1', hasUpdate: false, error: '' };
+        updateState = { ...updateState, status: 'latest', latestVersion: window.PMPreviewVersion, hasUpdate: false, error: '' };
         emit('update:changed', { ...updateState });
         return { ...updateState };
       },

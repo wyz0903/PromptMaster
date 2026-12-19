@@ -9,8 +9,8 @@ const work = process.env.PM_SMOKE;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 app.once('pm:test', async api => {
-  const { panelWin: panel, ballWin: ball } = api;
-  const wc = panel.webContents;
+  const { ballWin: ball } = api;
+  let panel, wc;
   const run = js => wc.executeJavaScript(js);
   const by = id => 'document.getElementById(' + JSON.stringify(id) + ')';
   const click = id => run(by(id) + '.click()');
@@ -38,28 +38,30 @@ app.once('pm:test', async api => {
     ball.webContents.sendInputEvent({ type: 'mouseDown', ...mouse });
     await wait(50);
     ball.webContents.sendInputEvent({ type: 'mouseUp', ...mouse });
-    await until(() => panel.isVisible(), 'open');
+    await until(() => api.panelWin?.isVisible(), 'open');
     await wait(320);
   }
   const mode = () => run(by('sheet') + '.dataset.mode');
   let reads = 0, text = '模拟剪贴板';
   api.setClipboard({ readText: async () => { reads++; return text; }, writeText: async v => { text = v; } });
   const errors = [];
-  wc.on('console-message', detail => {
-    if (detail.level === 'error') errors.push(detail.message);
-    if (detail.message) console.log('renderer:', detail.message);
-  });
   try {
-    await until(() => ball.isVisible() && !wc.isLoading(), 'ready');
+    await until(() => ball.isVisible(), 'ready');
     await wait(500);
+    assert.equal(api.panelWin, null, 'idle ball does not create a second renderer');
     assert.equal(typeof await ball.webContents.executeJavaScript('window.pm.loadSettings'), 'undefined');
+    await shot('ball', ball);
+    await open();
+    panel = api.panelWin;
+    wc = panel.webContents;
+    wc.on('console-message', detail => {
+      if (detail.level === 'error') errors.push(detail.message);
+    });
     assert.equal(await run("typeof window.pm.ballMenu"), 'undefined');
     assert.equal(await run('window.pm.loadSettings().then(s => s.hasApiKey && !("apiKey" in s))'), true);
     assert.equal(api.checkHotkeyAvailability('Control+C').ok, false);
     assert.equal(api.checkHotkeyAvailability('Shift+A').ok, false);
-    console.log('hotkey registered:', globalShortcut.isRegistered('Alt+F9'));
-    await shot('ball', ball);
-    await open();
+    assert.equal(await run('document.activeElement.id'), 'draft');
     assert.equal(await mode(), 'bar');
     await shot('bar');
     await click('btn-collapse');
@@ -79,7 +81,7 @@ app.once('pm:test', async api => {
     await until(() => !panel.isVisible(), 'auto collapse');
     await open();
     assert.equal(reads, 0, 'disabled clipboard should never be read');
-    await click('btn-library');
+    await run("document.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true}))");
     await shot('library');
     assert.equal(await run('document.activeElement.id'), 'library-search');
     await select('.lib-tab:nth-child(3)');
@@ -87,6 +89,13 @@ app.once('pm:test', async api => {
     await select('.lib-subtab:nth-child(2)');
     assert.ok(await visible('library-popover'), 'keep library open after group switch');
     await shot('research');
+    await run('document.querySelector(".lib-card").focus()');
+    await run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))");
+    assert.equal(await run('document.activeElement === document.querySelectorAll(".lib-card")[1]'), true);
+    api.setWidth(720); panel.setBounds({ ...panel.getBounds(), width: 720 });
+    await shot('wide');
+    assert.equal(await run('getComputedStyle(document.getElementById("library-items")).gridTemplateColumns.split(" ").length'), 3);
+    api.setWidth(444); panel.setBounds({ ...panel.getBounds(), width: 444 });
     await input('library-search', '视觉 层级');
     assert.match(await run(by('library-items')+'.textContent'), /视觉层级/);
     await select('.lib-tab:first-child');
@@ -107,14 +116,22 @@ app.once('pm:test', async api => {
     assert.equal(await run('document.querySelectorAll(".lib-card").length'), 2);
     await click('lib-create');
     await input('lib-label', '自定校对');
-    await input('lib-insert', '请核对标点与符号。');
+    await input('lib-insert', '请核对{{语言}}标点与{{对象}}符号。');
     await shot('custom');
+    assert.equal(await visible('btn-copy-draft'), false);
     await click('lib-save');
     await until(async () => !await visible('library-form'), 'save custom');
     await click('btn-library');
     await input('draft', '/自定校对');
     await selectSlash();
-    assert.equal(await value('draft'), '请核对标点与符号。');
+    assert.equal(await value('draft'), '请核对{{语言}}标点与{{对象}}符号。');
+    const selectedField = () => run('(()=>{const n=' + by('draft') + ';return n.value.slice(n.selectionStart,n.selectionEnd)})()');
+    assert.equal(await selectedField(), '{{语言}}');
+    await run(by('draft') + ".dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}))");
+    assert.equal(await selectedField(), '{{对象}}');
+    await click('btn-new');
+    await click('btn-restore');
+    assert.equal(await value('draft'), '请核对{{语言}}标点与{{对象}}符号。');
     await input('draft', '测试 /审稿');
     await run('document.getElementById("draft").setSelectionRange(0,0)');
     await until(async () => !await visible('slash-menu'), 'stale slash');
@@ -188,9 +205,12 @@ app.once('pm:test', async api => {
     await select('#mode-group [data-mode="deep"]');
     assert.equal(await run(by('mode-note')+'.textContent'), '开启思考');
     await shot('mode');
-    await input('base-url', url);
+    const mockModel = await value('model');
+    await input('model', 'deepseek-flash');
     await select('#theme-group [data-theme="dark"]');
     await shot('settings-dark');
+    await input('base-url', url);
+    await input('model', mockModel);
     await select('#theme-group [data-theme="light"]');
     await click('toggle-clipboard');
     await click('btn-primary');
@@ -221,6 +241,13 @@ app.once('pm:test', async api => {
     await click('clear-key');
     await click('btn-primary');
     await until(() => run('window.pm.loadSettings().then(v=>!v.hasApiKey)'), 'clear key');
+    await until(async () => !await visible('view-settings'), 'local mode');
+    assert.equal(await run(by('btn-primary') + '.textContent'), '复制');
+    await input('draft', '本地草稿不联网');
+    await click('btn-primary');
+    await until(() => !panel.isVisible(), 'local copy');
+    assert.equal(text, '本地草稿不联网');
+    await open();
     await click('btn-settings');
     await input('api-key', 'example-transient');
     await click('session-key');
@@ -233,7 +260,7 @@ app.once('pm:test', async api => {
     app.quit();
   } catch (e) {
     console.error(e, errors);
-    if (!wc.isDestroyed() && panel.isVisible()) await Promise.race([shot('failed').catch(() => {}),wait(1100)]);
+    if (wc && !wc.isDestroyed() && panel.isVisible()) await Promise.race([shot('failed').catch(() => {}),wait(1100)]);
     app.exit(1);
   }
   async function selectSlash() {
