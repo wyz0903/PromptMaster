@@ -1,16 +1,20 @@
 # PromptMaster
 
+[下载 Windows 版](https://github.com/wyz0903/PromptMaster/releases/latest) · [界面预览与文件校验](https://wyz0903.github.io/tools/promptmaster/) · [English overview](https://wyz0903.github.io/en/tools/promptmaster/) · [MIT License](LICENSE)
+
 在 Windows 上按 **Alt+P** 或点击悬浮球唤起草稿。输入 `/` 选用常用词条，或按 **Ctrl+K** 打开完整词库。没有 API Key 时也可以编辑、组合和复制草稿。配置模型后可整理文字、对比修改、补充细节。
 
-开源仓库：[wyz0903/PromptMaster](https://github.com/wyz0903/PromptMaster) · MIT License
+[![搜索词库、预览模板并加入草稿](https://wyz0903.github.io/previews/promptmaster/library.webp)](https://wyz0903.github.io/tools/promptmaster/)
 
 ## 安装和升级
 
-下载并运行 [Windows 64 位安装程序](https://github.com/wyz0903/PromptMaster/releases/latest)（默认安装至当前用户目录 `%LOCALAPPDATA%\Programs\PromptMaster`，支持自定义安装路径，无需管理员权限）。升级时直接运行新版安装程序覆盖安装，会自动保留既有配置与个人词库。
+运行 Windows 64 位安装程序，无需管理员权限。默认安装到 `%LOCALAPPDATA%\Programs\PromptMaster`，也可选择其他路径。升级时直接覆盖安装，保留配置和个人词库。
 
 可通过托盘菜单或设置面板检查更新。程序启动后也会静默检查 [GitHub Releases](https://github.com/wyz0903/PromptMaster/releases)。下载后自动核对文件大小和 SHA-256，验证通过后才放入下载目录。
 
 需要 AI 整理时，在设置中填写 API Key。默认使用 DeepSeek 官方的 `deepseek-flash`。也可以展开高级选项使用兼容 Chat Completions 的服务。远端地址使用 HTTPS，回环地址支持 HTTP。切换服务来源时应重新填写对应密钥。测试连接会向所选服务发送一条简短的测试消息，可能产生服务费用。
+
+## 快捷键与模板
 
 | 操作 | 用法 |
 | --- | --- |
