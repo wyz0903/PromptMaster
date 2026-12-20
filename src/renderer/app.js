@@ -854,6 +854,7 @@
   function closeLibrary() {
     if (!state.libraryOpen) return;
     state.libraryOpen = false;
+    libraryUI.clearFields();
     renderFooter();
     el('library-popover').classList.add('is-hidden');
     el('btn-library').classList.remove('is-active');

@@ -111,6 +111,9 @@ app.once('pm:test', async api => {
     await select('.lib-entry:nth-child(2) .lib-card');
     assert.equal(await value('draft'), '');
     await shot('multi');
+    await click('lib-compose');
+    assert.match(await run(by('lib-output')+'.textContent'), /极简编辑风.*视觉层级/);
+    await click('lib-back');
     await click('lib-favorite');
     await until(() => run('window.pm.personal().then(v=>v.favorites.length===1)'), 'favorite');
     await select('.lib-tab:nth-child(4)');
@@ -129,7 +132,14 @@ app.once('pm:test', async api => {
     assert.equal(await visible('btn-copy-draft'), false);
     await click('lib-save');
     await until(async () => !await visible('library-form'), 'save custom');
-    await click('btn-library');
+    await select('.lib-card');
+    await click('lib-compose');
+    await run(`(()=>{const a=document.querySelector("#lib-values textarea"); a.value="中文$&"; a.dispatchEvent(new Event("input"))})()`);
+    await shot('template');
+    assert.equal(await run(by('lib-output')+'.textContent'), '请核对中文$&标点与{{对象}}符号。');
+    await click('lib-confirm');
+    assert.match(await value('draft'), /请核对中文\$&标点与\{\{对象\}\}符号。/);
+    assert.equal(await run(by('lib-output')+'.textContent'), '');
     await input('draft', '/自定校对');
     await selectSlash();
     assert.equal(await value('draft'), '请核对{{语言}}标点与{{对象}}符号。');

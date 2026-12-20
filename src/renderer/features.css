@@ -13,7 +13,7 @@ button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .lib-preview { flex: none; }
 .library-search:focus { box-shadow: 0 0 0 2px var(--focus); }
 #lib-create { color: var(--accent-deep); font-weight: 600; }
-#library-browse, #library-form {
+#library-browse, #library-form, #lib-composer {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -65,7 +65,13 @@ button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .lib-caption strong { margin-right: auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
 .lib-caption .text-btn { padding: 0 3px; font-size: 11px; flex: none; height: 23px; }
 #lib-favorite, #lib-delete, #lib-error { color: var(--accent-deep); }
-#lib-content, #changes, #lib-insert {
+#lib-values { max-height: 48%; overflow-y: auto; }
+#lib-values:empty { display: none; }
+#lib-values label { display: grid; grid-template-columns: minmax(64px, 25%) 1fr; align-items: start; gap: 8px; margin: 5px 3px; font-size: 12px; overflow-wrap: anywhere; line-height: 1.6; }
+#lib-values textarea.input { min-width: 0; resize: vertical; min-height: 40px; height: 54px; padding: 5px 8px; line-height: 1.55; }
+#lib-output { flex: 1; min-height: 50px; overflow-y: auto; border-top: 1px solid var(--line); padding: 10px 3px; }
+#lib-compose { color: var(--accent-deep); white-space: nowrap; }
+#lib-content, #changes, #lib-output, #lib-insert {
   display: block;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -135,4 +141,5 @@ button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   #mode-note { font-size: 10px; }
   .lib-subtab { font-size: 10px; padding: 0 5px; }
   #lib-reset:not(.is-hidden) + #lib-info { display: none; }
+  #lib-compose { padding-inline: 2px; }
 }

@@ -12,6 +12,12 @@ window.createLibrary = function ({ el, state, pm, syncHeight, append, selectFiel
   let editing = null;
   let removing = false;
   let selected = new Set();
+  const composer = el('lib-composer');
+  const values = new Map();
+  const placeholder = /\{\{([^{}\n]{1,60})\}\}/g;
+  const chosen = () => [...selected].map(id => byId.get(id)).filter(Boolean);
+  const fields = rows => new Set(rows.flatMap(row => [...row.insert.matchAll(placeholder)].map(match => match[1])));
+  const isComposing = () => !composer.classList.contains('is-hidden');
   const search = el('library-search');
   const list = el('library-items');
   const form = el('library-form');
@@ -84,6 +90,10 @@ window.createLibrary = function ({ el, state, pm, syncHeight, append, selectFiel
     el('lib-apply').disabled = !selected.size;
     el('lib-apply').textContent = selected.size ? '加入草稿 · ' + selected.size : '加入草稿';
     hidden(el('lib-reset'), !selected.size);
+    const names = fields(chosen());
+    for (const key of values.keys()) if (!names.has(key)) values.delete(key);
+    hidden(el('lib-compose'), !names.size && selected.size < 2);
+    el('lib-compose').textContent = names.size ? '填写模板' : '组合预览';
     el('lib-info').textContent = selected.size ? '按序组合' : list.querySelectorAll('.lib-card').length + ' 条 · 可多选';
     const order = new Map([...selected].map((id, i) => [id, i + 1]));
     for (const card of list.querySelectorAll('.lib-card')) {
@@ -174,22 +184,63 @@ window.createLibrary = function ({ el, state, pm, syncHeight, append, selectFiel
     el('lib-label').focus();
   }
   function browse() {
+    hidden(composer, true);
     hidden(form, true);
     hidden(el('library-browse'), false);
     render();
     search.focus({ preventScroll: true });
   }
+  function combine(rows) {
+    const parts = rows.map(i => i.insert.replace(placeholder, (raw, name) => values.get(name) || raw));
+    return parts.join(parts.some(text => text.includes('\n')) ? '\n' : '；');
+  }
+  function clearFields() {
+    values.clear();
+    el('lib-values').replaceChildren();
+    el('lib-output').textContent = '';
+  }
+  function compose() {
+    const rows = chosen();
+    if (!rows.length) return;
+    const names = fields(rows);
+    const area = el('lib-values');
+    area.replaceChildren();
+    const update = () => {
+      el('lib-output').textContent = combine(rows);
+      const missing = [...names].filter(name => !values.get(name)).length;
+      el('lib-count').textContent = rows.length + ' 条' + (missing ? ' · ' + missing + ' 项留空将保留占位符' : '');
+    };
+    for (const name of names) {
+      const label = document.createElement('label');
+      label.textContent = name;
+      const input = document.createElement('textarea');
+      input.className = 'input';
+      input.placeholder = '可留空';
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      input.value = values.get(name) || '';
+      input.oninput = () => { values.set(name, input.value); update(); };
+      label.append(input);
+      area.append(label);
+    }
+    update();
+    hidden(el('library-browse'), true);
+    hidden(composer, false);
+    (area.querySelector('textarea') || el('lib-output')).focus();
+  }
+  el('lib-compose').onclick = compose;
+  el('lib-back').onclick = browse;
+  el('lib-confirm').onclick = apply;
   function apply() {
     if (!selected.size || state.streaming) return;
-    const ids = [...selected];
-    const chosen = ids.map(id => byId.get(id)).filter(Boolean);
-    if (!chosen.length) return;
-    const start = append(chosen.map(i => i.insert).join(chosen.some(i => i.insert.includes('\n')) ? '\n' : '；'));
+    const rows = chosen();
+    if (!rows.length) return;
+    const start = append(combine(rows));
     close();
-    status('已加入 ' + chosen.length + ' 条');
+    status('已加入 ' + rows.length + ' 条');
     el('draft').focus({ preventScroll: true });
     selectField(1, start);
-    used(chosen.map(i => i.id));
+    used(rows.map(i => i.id));
   }
   el('lib-apply').onclick = apply;
   el('lib-reset').onclick = () => { selected.clear(); updateActions(); };
@@ -244,8 +295,10 @@ window.createLibrary = function ({ el, state, pm, syncHeight, append, selectFiel
       index();
     },
     open() { selected.clear(); search.value = ''; browse(); },
-    focus() { if (form.classList.contains('is-hidden')) search.focus({ preventScroll: true }); },
+    clearFields,
+    focus() { if (!isComposing() && form.classList.contains('is-hidden')) search.focus({ preventScroll: true }); },
     key(e) {
+      if (e.key === 'Escape' && isComposing()) { e.preventDefault(); browse(); return true; }
       const editing = !form.classList.contains('is-hidden');
       if (e.key === 'Escape' && !editing && search.value) {
         e.preventDefault();

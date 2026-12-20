@@ -171,7 +171,17 @@
         <div class="lib-actions">
           <button type="button" class="text-btn" id="lib-reset">清空选择</button>
           <span id="lib-info" role="status"></span>
+          <button id="lib-compose" type="button" class="text-btn is-hidden">组合预览</button>
           <button type="button" id="lib-apply" class="btn-ink">加入草稿</button>
+        </div>
+      </div>
+      <div id="lib-composer" class="is-hidden">
+        <div class="lib-caption"><strong>加入草稿前预览</strong><span id="lib-count" class="lib-help"></span></div>
+        <div id="lib-values"></div>
+        <div id="lib-output" tabindex="0" aria-label="组合结果"></div>
+        <div class="lib-actions">
+          <button id="lib-back" class="text-btn" type="button">返回选词</button>
+          <button id="lib-confirm" class="btn-ink" type="button">加入草稿</button>
         </div>
       </div>
       <form id="library-form" class="is-hidden">
